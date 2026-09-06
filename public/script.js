@@ -49,6 +49,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // --- API Integration ---
+    const PLACEHOLDER_IMAGE =
+        'data:image/svg+xml;charset=UTF-8,' +
+        encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200" role="img">' +
+            '<rect width="300" height="200" fill="#334155"/>' +
+            '<text x="50%" y="50%" dominant-baseline="middle" text-anchor="middle" ' +
+            'font-family="sans-serif" font-size="20" fill="#94a3b8">No photo</text></svg>'
+        );
+
     const reportForm = document.getElementById('report-form');
     const itemsGrid = document.getElementById('items-grid');
     const notificationArea = document.getElementById('notification-area');
@@ -91,23 +100,44 @@ document.addEventListener('DOMContentLoaded', () => {
             // For now, we just rely on user input for text location, but this sets the precise pin.
         });
 
-        // Try to get user location with timeout
-        if (navigator.geolocation) {
-            navigator.geolocation.getCurrentPosition(
-                position => {
-                    const lat = position.coords.latitude;
-                    const lng = position.coords.longitude;
-                    pickerMap.setView([lat, lng], 15);
-                },
-                error => {
-                    console.log('Geolocation error:', error.message);
-                    // Keep default location
-                },
-                {
-                    timeout: 5000,
-                    enableHighAccuracy: false
-                }
-            );
+        // Geolocation is requested only on an explicit click. Firing it on
+        // page load prompted for permission before the user had any reason to
+        // grant it, and a single dismissal opts them out permanently.
+        const locateBtn = document.getElementById('use-my-location');
+        if (locateBtn) {
+            if (!navigator.geolocation) {
+                locateBtn.hidden = true;
+            } else {
+                locateBtn.addEventListener('click', () => {
+                    locateBtn.disabled = true;
+                    locateBtn.textContent = 'Locating...';
+                    navigator.geolocation.getCurrentPosition(
+                        position => {
+                            const { latitude, longitude } = position.coords;
+                            pickerMap.setView([latitude, longitude], 15);
+                            const latlng = L.latLng(latitude, longitude);
+                            if (pickerMarker) pickerMarker.setLatLng(latlng);
+                            else pickerMarker = L.marker(latlng).addTo(pickerMap);
+                            document.getElementById('latitude').value = latitude;
+                            document.getElementById('longitude').value = longitude;
+                            resetLocateBtn();
+                        },
+                        error => {
+                            console.log('Geolocation error:', error.message);
+                            showNotification('Could not get your location. Tap the map instead.', 'error');
+                            resetLocateBtn();
+                        },
+                        { timeout: 8000, enableHighAccuracy: false }
+                    );
+                });
+            }
+        }
+
+        function resetLocateBtn() {
+            const btn = document.getElementById('use-my-location');
+            if (!btn) return;
+            btn.disabled = false;
+            btn.textContent = 'Use my location';
         }
     }
 
@@ -148,28 +178,47 @@ document.addEventListener('DOMContentLoaded', () => {
             if (item.latitude && item.longitude) {
                 const marker = L.marker([item.latitude, item.longitude])
                     .addTo(itemsMap)
-                    .bindPopup(`
-                        <div class="map-popup-content">
-                            <h3>${item.item_name}</h3>
-                            <p><i class="fas fa-map-marker-alt"></i> ${item.location}</p>
-                            <p><i class="far fa-calendar-alt"></i> ${new Date(item.date_found_lost).toLocaleDateString()}</p>
-                            <div class="popup-actions" style="display: flex; flex-direction: column; gap: 5px; margin-top: 10px;">
-                                <a href="https://www.google.com/maps/search/?api=1&query=${item.latitude},${item.longitude}" 
-                                   target="_blank" 
-                                   class="btn secondary" style="font-size: 0.8rem; text-decoration: none; display: flex; align-items: center; justify-content: center; gap: 5px;">
-                                   <i class="fas fa-location-arrow"></i> Open in Google Maps
-                                </a>
-                                <button class="btn primary contact-btn-map" style="font-size: 0.8rem;" 
-                                        data-contact="${item.contact_info}" 
-                                        data-item="${item.item_name}">
-                                        <i class="fas fa-envelope"></i> Contact
-                                </button>
-                            </div>
-                        </div>
-                    `);
+                    .bindPopup(buildPopup(item));
                 itemMarkers.push(marker);
             }
         });
+
+        // Leaflet accepts an Element for popup content, which lets us keep the
+        // same no-innerHTML rule the cards follow.
+        function buildPopup(item) {
+            const wrap = document.createElement('div');
+            wrap.className = 'map-popup-content';
+
+            const title = document.createElement('h3');
+            title.textContent = item.item_name;
+
+            const actions = document.createElement('div');
+            actions.className = 'popup-actions';
+
+            const maps = document.createElement('a');
+            maps.className = 'btn secondary';
+            maps.target = '_blank';
+            maps.rel = 'noopener noreferrer';
+            const q = `${Number(item.latitude)},${Number(item.longitude)}`;
+            maps.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+            maps.textContent = 'Open in Google Maps';
+
+            const claim = document.createElement('button');
+            claim.type = 'button';
+            claim.className = 'btn primary claim-btn';
+            claim.dataset.id = item.id;
+            claim.dataset.item = item.item_name;
+            claim.textContent = item.type === 'FOUND' ? 'This is mine' : 'I found this';
+
+            actions.append(maps, claim);
+            wrap.append(
+                title,
+                iconLine('fas fa-map-marker-alt', item.location),
+                iconLine('far fa-calendar-alt', formatDate(item.date_found_lost)),
+                actions
+            );
+            return wrap;
+        }
 
         // Fit bounds if markers exist
         if (itemMarkers.length > 0) {
@@ -178,26 +227,34 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    // Handle popup clicks (Event delegation doesn't work easily inside Leaflet popups, so we attach listener globally)
+    // One delegated listener covers both the grid and Leaflet popups, which
+    // live outside the grid subtree.
     document.addEventListener('click', (e) => {
-        if (e.target.classList.contains('contact-btn-map')) {
-            const contact = e.target.getAttribute('data-contact');
-            const item = e.target.getAttribute('data-item');
-            openContactModal(contact, item);
-        }
+        const btn = e.target.closest('.claim-btn');
+        if (btn) openClaimModal(btn.dataset.id, btn.dataset.item);
     });
 
     // Fetch and Display Items
     async function fetchItems() {
         try {
             const response = await fetch('/api/items');
-            allItems = await response.json(); // Store all items
+            // An error response is a JSON object, not an array. Feeding that
+            // straight into renderItems threw "items.map is not a function"
+            // and left the feed blank with no explanation.
+            if (!response.ok) throw new Error(`Feed responded ${response.status}`);
+
+            const data = await response.json();
+            if (!Array.isArray(data)) throw new Error('Feed returned an unexpected shape');
+
+            allItems = data;
             renderItems(allItems);
-            if (isMapView) {
-                populateItemsMap(allItems);
-            }
+            if (isMapView) populateItemsMap(allItems);
         } catch (error) {
             console.error('Error fetching items:', error);
+            allItems = [];
+            itemsGrid.replaceChildren(
+                emptyState("We couldn't load recent items just now. Please refresh to try again.")
+            );
         }
     }
 
@@ -226,83 +283,185 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     function renderItems(items) {
-        if (items.length === 0) {
-            itemsGrid.innerHTML = '<p style="text-align: center; width: 100%; grid-column: 1/-1; color: #94a3b8;">No items found matching your search.</p>';
+        itemsGrid.replaceChildren();
+
+        if (!items.length) {
+            itemsGrid.appendChild(emptyState('No items match your search.'));
             return;
         }
-        itemsGrid.innerHTML = items.map(item => `
-            <div class="item-card">
-                <img src="${item.image_url || 'data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%22300%22%20height%3D%22200%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Crect%20width%3D%22300%22%20height%3D%22200%22%20fill%3D%22%23334155%22%2F%3E%3Ctext%20x%3D%2250%25%22%20y%3D%2250%25%22%20dominant-baseline%3D%22middle%22%20text-anchor%3D%22middle%22%20font-family%3D%22sans-serif%22%20font-size%3D%2220%22%20fill%3D%22%2394a3b8%22%3ENo%20Image%3C%2Ftext%3E%3C%2Fsvg%3E'}" alt="${item.item_name}" class="item-image" onerror="this.onerror=null;this.src='data:image/svg+xml;charset=UTF-8,%3Csvg%20width%3D%22300%22%20height%3D%22200%22%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Crect%20width%3D%22300%22%20height%3D%22200%22%20fill%3D%22%23334155%22%2F%3E%3Ctext%20x%3D%2250%25%22%20y%3D%2250%25%22%20dominant-baseline%3D%22middle%22%20text-anchor%3D%22middle%22%20font-family%3D%22sans-serif%22%20font-size%3D%2220%22%20fill%3D%22%2394a3b8%22%3ENo%20Image%3C%2Ftext%3E%3C%2Fsvg%3E'">
-                <div class="item-details">
-                    <span class="item-tag tag-${item.type}">${item.type}</span>
-                    <h3>${item.item_name}</h3>
-                    <p><i class="fas fa-map-marker-alt"></i> ${item.location}</p>
-                    <p><i class="far fa-clock"></i> ${new Date(item.date_found_lost).toLocaleDateString()} at ${item.time_found_lost}</p>
-                    <button class="btn secondary contact-btn" data-contact="${item.contact_info}" data-item="${item.item_name}">Contact</button>
-                </div>
-            </div>
-        `).join('');
 
-        // Attach event listeners to contact buttons
-        document.querySelectorAll('.contact-btn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                const contactInfo = e.target.getAttribute('data-contact');
-                const itemName = e.target.getAttribute('data-item');
-                openContactModal(contactInfo, itemName);
+        // Built with DOM APIs rather than an innerHTML template: every field
+        // below is attacker-supplied, and string interpolation here was a
+        // stored-XSS hole that executed for every visitor.
+        const fragment = document.createDocumentFragment();
+
+        items.forEach(item => {
+            const card = document.createElement('article');
+            card.className = 'item-card';
+
+            const img = document.createElement('img');
+            img.className = 'item-image';
+            img.src = item.image_url || PLACEHOLDER_IMAGE;
+            img.alt = item.item_name ? `Photo of ${item.item_name}` : 'No photo provided';
+            img.loading = 'lazy';
+            img.width = 300;
+            img.height = 200;
+            img.addEventListener('error', () => { img.src = PLACEHOLDER_IMAGE; }, { once: true });
+
+            const details = document.createElement('div');
+            details.className = 'item-details';
+
+            const tag = document.createElement('span');
+            tag.className = `item-tag tag-${item.type === 'FOUND' ? 'FOUND' : 'LOST'}`;
+            tag.textContent = item.type;
+
+            const title = document.createElement('h3');
+            title.textContent = item.item_name;
+
+            const claimBtn = document.createElement('button');
+            claimBtn.type = 'button';
+            claimBtn.className = 'btn secondary claim-btn';
+            claimBtn.dataset.id = item.id;
+            claimBtn.dataset.item = item.item_name;
+            claimBtn.textContent = item.type === 'FOUND' ? 'This is mine' : 'I found this';
+
+            details.append(
+                tag,
+                title,
+                iconLine('fas fa-map-marker-alt', item.location),
+                iconLine('far fa-clock', `${formatDate(item.date_found_lost)} at ${formatTime(item.time_found_lost)}`),
+                claimBtn
+            );
+
+            card.append(img, details);
+            fragment.appendChild(card);
+        });
+
+        itemsGrid.appendChild(fragment);
+    }
+
+    /** <p><i class="..."></i> text</p> with the text set safely. */
+    function iconLine(iconClass, text) {
+        const p = document.createElement('p');
+        const icon = document.createElement('i');
+        icon.className = iconClass;
+        icon.setAttribute('aria-hidden', 'true');
+        p.append(icon, ' ', document.createTextNode(text == null ? '' : String(text)));
+        return p;
+    }
+
+    function emptyState(message) {
+        const p = document.createElement('p');
+        p.className = 'empty-state';
+        p.textContent = message;
+        return p;
+    }
+
+    function formatDate(value) {
+        const d = new Date(value);
+        return Number.isNaN(d.getTime()) ? String(value ?? '') : d.toLocaleDateString();
+    }
+
+    function formatTime(value) {
+        return typeof value === 'string' ? value.slice(0, 5) : '';
+    }
+
+    // --- Claim Modal (privacy relay) ---
+    // The reporter's contact details are never sent to the browser. The
+    // claimant writes a message here, the server forwards it by email, and
+    // only the reporter learns who to reply to.
+    const claimModal = document.getElementById('claim-modal');
+    const claimForm = document.getElementById('claim-form');
+    const claimItemName = document.getElementById('claim-item-name');
+    const claimItemId = document.getElementById('claim-item-id');
+    const claimSubmitBtn = document.getElementById('claim-submit');
+    const claimStatus = document.getElementById('claim-status');
+    let lastFocused = null;
+
+    function openClaimModal(id, itemName) {
+        lastFocused = document.activeElement;
+        claimItemId.value = id;
+        claimItemName.textContent = itemName;
+        claimStatus.textContent = '';
+        claimStatus.className = 'claim-status';
+        claimForm.reset();
+        claimItemId.value = id;
+        claimModal.classList.add('active');
+        claimModal.removeAttribute('aria-hidden');
+        claimModal.querySelector('#claim-message').focus();
+        document.addEventListener('keydown', onModalKeydown);
+    }
+
+    function closeClaimModal() {
+        claimModal.classList.remove('active');
+        claimModal.setAttribute('aria-hidden', 'true');
+        document.removeEventListener('keydown', onModalKeydown);
+        if (lastFocused) lastFocused.focus();
+    }
+
+    function onModalKeydown(e) {
+        if (e.key === 'Escape') return closeClaimModal();
+        if (e.key !== 'Tab') return;
+        // Trap focus inside the dialog while it is open.
+        const focusable = claimModal.querySelectorAll('button, input, textarea, a[href]');
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+            e.preventDefault();
+            last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+            e.preventDefault();
+            first.focus();
+        }
+    }
+
+    claimModal.querySelector('.modal-close').addEventListener('click', closeClaimModal);
+    claimModal.addEventListener('click', (e) => {
+        if (e.target === claimModal) closeClaimModal();
+    });
+
+    claimForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const message = document.getElementById('claim-message').value.trim();
+        const claimant_contact = document.getElementById('claim-contact').value.trim();
+
+        if (message.length < 10) {
+            return setClaimStatus('Please describe the item in at least 10 characters.', 'error');
+        }
+        if (!claimant_contact) {
+            return setClaimStatus('We need a way to pass on to the finder.', 'error');
+        }
+
+        claimSubmitBtn.disabled = true;
+        setClaimStatus('Sending...', 'pending');
+
+        try {
+            const response = await fetch(`/api/items/${encodeURIComponent(claimItemId.value)}/claim`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message, claimant_contact })
             });
-        });
-    }
+            const data = await response.json().catch(() => ({}));
 
-    // --- Contact Modal Logic ---
-    const contactModal = document.getElementById('contact-modal');
-    const modalCloseBtn = contactModal.querySelector('.modal-close');
-    const modalItemName = document.getElementById('modal-item-name');
-    const modalContactInfo = document.getElementById('modal-contact-info');
-    const copyContactBtn = document.getElementById('copy-contact-btn');
-
-    function openContactModal(contactInfo, itemName) {
-        modalItemName.textContent = itemName;
-        modalContactInfo.textContent = contactInfo;
-        contactModal.classList.add('active');
-    }
-
-    function closeContactModal() {
-        contactModal.classList.remove('active');
-    }
-
-    modalCloseBtn.addEventListener('click', closeContactModal);
-
-    contactModal.addEventListener('click', (e) => {
-        if (e.target === contactModal) {
-            closeContactModal();
+            if (!response.ok) {
+                return setClaimStatus(data.error || 'We could not send that. Please try again.', 'error');
+            }
+            setClaimStatus(data.message, 'success');
+            showNotification('Your message is on its way.', 'success');
+            setTimeout(closeClaimModal, 2200);
+        } catch (err) {
+            console.error('Claim failed:', err);
+            setClaimStatus('Network error. Please try again.', 'error');
+        } finally {
+            claimSubmitBtn.disabled = false;
         }
     });
 
-    // Event Delegation for Contact Buttons
-    itemsGrid.addEventListener('click', (e) => {
-        if (e.target.classList.contains('contact-btn')) {
-            const contact = e.target.dataset.contact;
-            const item = e.target.dataset.item;
-            openContactModal(contact, item);
-        }
-    });
-
-    // Copy to Clipboard
-    copyContactBtn.addEventListener('click', () => {
-        const text = modalContactInfo.textContent;
-        navigator.clipboard.writeText(text).then(() => {
-            showNotification('Contact info copied to clipboard!', 'success');
-            // Visual feedback on button
-            const originalIcon = copyContactBtn.innerHTML;
-            copyContactBtn.innerHTML = '<i class="fas fa-check"></i>';
-            setTimeout(() => {
-                copyContactBtn.innerHTML = originalIcon;
-            }, 2000);
-        }).catch(err => {
-            console.error('Failed to copy:', err);
-            showNotification('Failed to copy contact info.', 'error');
-        });
-    });
+    function setClaimStatus(text, kind) {
+        claimStatus.textContent = text;
+        claimStatus.className = `claim-status ${kind}`;
+    }
 
     // --- File Upload UI ---
     const fileInput = document.getElementById('image');
@@ -481,16 +640,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Poll for notifications (Mock)
-    setInterval(async () => {
-        try {
-            const response = await fetch('/api/notifications');
-            const notifications = await response.json();
-            notifications.forEach(n => showNotification(n.message, 'info'));
-        } catch (error) {
-            // console.error('Error polling notifications:', error);
-        }
-    }, 10000);
 
     // --- Audio Context for Scroll Sound ---
     const audioCtx = new (window.AudioContext || window.webkitAudioContext)();

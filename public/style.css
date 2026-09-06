@@ -1714,3 +1714,140 @@ footer::after {
         font-size: 1rem;
     }
 }
+/* ============================================================
+   Accessibility + claim-relay UI
+   Appended during the security/a11y pass. These rules are the
+   minimum needed for the new markup and the WCAG failures found
+   in the audit; the full design-system pass replaces this file.
+   ============================================================ */
+
+/* The base rules set `outline: none` on every field with nothing in its
+   place, which made keyboard navigation invisible. */
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible,
+a:focus-visible {
+    outline: 3px solid #7dd3fc;
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+
+/* #64748b on #0f172a is ~4.0:1, under the 4.5:1 AA minimum. */
+.field-hint {
+    display: block;
+    margin-top: 6px;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: #a8b8cc;
+}
+
+.brand-presents {
+    font-size: 14px;
+    color: #94a3b8;
+}
+
+/* Nav links were 49x20 px; the minimum touch target is 24x24. */
+nav .nav-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 12px;
+}
+
+.map-hint-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
+.btn.ghost {
+    background: transparent;
+    border: 1px solid var(--glass-border);
+    color: #e2e8f0;
+}
+
+.btn.ghost:hover {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.btn-small {
+    padding: 8px 14px;
+    font-size: 0.85rem;
+    min-height: 44px;
+}
+
+.empty-state {
+    grid-column: 1 / -1;
+    width: 100%;
+    text-align: center;
+    color: #a8b8cc;
+    padding: 32px 16px;
+}
+
+.modal-note {
+    font-size: 0.85rem;
+    color: #a8b8cc;
+    line-height: 1.6;
+    margin: 8px 0 20px;
+}
+
+.claim-status {
+    min-height: 1.25rem;
+    margin: 12px 0;
+    font-size: 0.9rem;
+}
+
+.claim-status.error {
+    color: #fca5a5;
+}
+
+.claim-status.success {
+    color: #6ee7b7;
+}
+
+.claim-status.pending {
+    color: #a8b8cc;
+}
+
+#claim-form textarea,
+#claim-form input[type="text"] {
+    width: 100%;
+}
+
+.popup-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.popup-actions .btn {
+    font-size: 0.8rem;
+    text-align: center;
+    text-decoration: none;
+}
+
+.item-image {
+    aspect-ratio: 3 / 2;
+    object-fit: cover;
+    width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+
+    .floater {
+        display: none;
+    }
+}

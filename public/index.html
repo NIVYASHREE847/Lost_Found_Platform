@@ -6,6 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="author" content="Nivyashree alias Ivin's Inocreal">
     <meta name="theme-color" content="#0f172a">
+    <meta name="description" content="Inocreal is a free lost and found board. Report an item you found, or claim one that is yours - your contact details stay private.">
     <title>Lost & Found - Inocreal</title>
 
     <link rel="stylesheet" href="style.css">
@@ -17,7 +18,7 @@
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
 
     <link rel="icon" type="image/png" href="favicon.png">
-    <link rel="manifest" href="manifest.json?v=4">
+    <link rel="manifest" href="manifest.json?v=5">
 
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
@@ -46,8 +47,8 @@
     </div>
 
     <nav>
-        <div class="logo"><img src="logo.png" alt="Logo" class="nav-logo">Inocreal&nbsp;<span
-                style="color: #435675b3; font-size: 14px;"> presents</span></div>
+        <div class="logo"><img src="logo.png" alt="" width="40" height="40" class="nav-logo">Inocreal&nbsp;<span
+                class="brand-presents"> presents</span></div>
         <div class="nav-links">
             <a href="#report">Report</a>
             <a href="#search">Search</a>
@@ -93,7 +94,10 @@
                         style="height: 200px; width: 100%; margin-top: 10px; border-radius: 10px; z-index: 1;"></div>
                     <input type="hidden" id="latitude" name="latitude">
                     <input type="hidden" id="longitude" name="longitude">
-                    <small style="color: #94a3b8; font-size: 0.8rem;">Click on the map to pinpoint the location.</small>
+                    <div class="map-hint-row">
+                        <small class="field-hint">Click on the map to pinpoint the location.</small>
+                        <button type="button" id="use-my-location" class="btn ghost btn-small">Use my location</button>
+                    </div>
                     <span class="error-message">Please enter the location</span>
                 </div>
 
@@ -105,7 +109,7 @@
                         <span class="error-message">Please select a date</span>
                     </div>
                     <div class="form-group" style="position: relative;">
-                        <label>Time</label>
+                        <label for="time-display">Time</label>
                         <input type="text" id="time-display" placeholder="Select Time" readonly>
                         <input type="hidden" id="time_found_lost" name="time_found_lost" required>
                         <span class="error-message">Please select a time</span>
@@ -124,8 +128,11 @@
 
                 <div class="form-group">
                     <label for="contact_info">Contact Info</label>
-                    <input type="text" id="contact_info" name="contact_info" required placeholder="Email or Phone">
-                    <span class="error-message">Please enter contact info</span>
+                    <input type="text" id="contact_info" name="contact_info" required
+                        placeholder="Email or Phone" autocomplete="email" aria-describedby="contact-hint">
+                    <small id="contact-hint" class="field-hint">Kept private. Never shown on the site - we pass
+                        messages to you by email instead.</small>
+                    <span class="error-message">Please enter a valid email address or phone number</span>
                 </div>
 
                 <div class="form-group">
@@ -135,14 +142,16 @@
                 </div>
 
                 <div class="form-group">
-                    <label>Upload Image (Required)</label>
+                    <label for="image">Upload Image (Required)</label>
                     <div class="file-upload-wrapper">
-                        <input type="file" id="image" name="image" accept="image/*" capture="environment" required>
+                        <input type="file" id="image" name="image" accept="image/jpeg,image/png,image/webp"
+                            capture="environment" required aria-describedby="image-hint">
                         <div class="file-upload-content">
                             <i class="fas fa-camera"></i>
                             <span id="file-name">Tap to Capture or Upload Image</span>
                         </div>
                     </div>
+                    <small id="image-hint" class="field-hint">JPEG, PNG or WebP, up to 4&nbsp;MB.</small>
                     <span class="error-message">Please upload an image</span>
                 </div>
 
@@ -177,25 +186,41 @@
             <div id="notification-area"></div>
 
             <!-- Contact Modal -->
-            <div id="contact-modal" class="modal-overlay">
+            <div id="claim-modal" class="modal-overlay" role="dialog" aria-modal="true"
+                aria-labelledby="claim-modal-title" aria-hidden="true">
                 <div class="modal-content">
-                    <button class="modal-close"><i class="fas fa-times"></i></button>
+                    <button type="button" class="modal-close" aria-label="Close">
+                        <i class="fas fa-times" aria-hidden="true"></i>
+                    </button>
                     <div class="modal-header">
-                        <i class="fas fa-address-card"></i>
-                        <h3>Contact Information</h3>
+                        <i class="fas fa-comment-dots" aria-hidden="true"></i>
+                        <h3 id="claim-modal-title">Send a message</h3>
                     </div>
                     <div class="modal-body">
-                        <p>You are viewing contact info for:</p>
-                        <h4 id="modal-item-name">Item Name</h4>
-                        <div class="contact-display">
-                            <span id="modal-contact-info">email@example.com</span>
-                            <button id="copy-contact-btn" title="Copy to Clipboard">
-                                <i class="far fa-copy"></i>
-                            </button>
-                        </div>
+                        <p>About: <strong id="claim-item-name"></strong></p>
+                        <p class="modal-note">We pass your message to whoever reported this item. Their contact
+                            details are never shared with you, and yours are only shared with them.</p>
+                        <form id="claim-form" novalidate>
+                            <input type="hidden" id="claim-item-id">
+                            <div class="form-group">
+                                <label for="claim-message">Describe the item</label>
+                                <textarea id="claim-message" rows="4" required minlength="10" maxlength="1000"
+                                    aria-describedby="claim-message-hint"
+                                    placeholder="Mention something only the owner would know."></textarea>
+                                <small id="claim-message-hint" class="field-hint">This is how they will know it is
+                                    really yours.</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="claim-contact">Your email or phone</label>
+                                <input type="text" id="claim-contact" required maxlength="180" autocomplete="email"
+                                    placeholder="How should they reply to you?">
+                            </div>
+                            <p id="claim-status" class="claim-status" role="status" aria-live="polite"></p>
+                            <button type="submit" id="claim-submit" class="btn primary full-width">Send message</button>
+                        </form>
                     </div>
                     <div class="modal-footer">
-                        <p>Please be safe when meeting strangers.</p>
+                        <p>Please be safe when meeting strangers. Choose a public place.</p>
                     </div>
                 </div>
             </div>
@@ -203,7 +228,7 @@
         </section>
     </main>
 
-    <script src="script.js?v=2"></script>
+    <script src="script.js?v=3"></script>
 
     <footer>
         <div class="footer-content">
