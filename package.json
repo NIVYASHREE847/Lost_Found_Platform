@@ -1,23 +1,42 @@
 {
   "name": "lost_found_platform",
-  "version": "1.0.0",
-  "main": "script.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+  "version": "1.1.0",
+  "description": "Inocreal - a public lost & found platform. Report found items, claim lost ones through a privacy-preserving message relay.",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
   },
-  "keywords": [],
-  "author": "",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "db:init": "node scripts/init_db.js",
+    "test": "node --test test/",
+    "lint": "eslint .",
+    "format": "prettier --write \"**/*.{js,json,css,html,md}\""
+  },
+  "keywords": [
+    "lost-and-found",
+    "express",
+    "pwa",
+    "tidb"
+  ],
+  "author": "Nivyashree (Inocreal)",
   "license": "ISC",
-  "description": "",
   "dependencies": {
-    "body-parser": "^2.2.0",
     "cloudinary": "^1.41.3",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
+    "express-rate-limit": "^8.2.1",
+    "helmet": "^8.1.0",
     "multer": "^2.0.2",
     "multer-storage-cloudinary": "^4.0.0",
     "mysql2": "^3.15.3",
     "nodemailer": "^7.0.10"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "prettier": "^3.9.6",
+    "supertest": "^7.2.2"
   }
 }

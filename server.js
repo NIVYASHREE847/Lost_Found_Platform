@@ -1,187 +1,339 @@
 require('dotenv').config();
-const express = require('express');
-const mysql = require('mysql2');
-const cors = require('cors');
-const bodyParser = require('body-parser');
+
 const path = require('path');
-const nodemailer = require('nodemailer');
+const crypto = require('crypto');
+const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const multer = require('multer');
+const cloudinary = require('cloudinary').v2;
+const { CloudinaryStorage } = require('multer-storage-cloudinary');
+
+const { db } = require('./lib/db');
+const { validateItem, validateClaim, validId } = require('./lib/validate');
+const mailer = require('./lib/mailer');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Middleware
-app.use(cors());
-app.use(bodyParser.json());
-app.use(express.static(path.join(__dirname, 'public')));
+// Vercel terminates TLS upstream; without this, req.ip is the proxy address
+// and every visitor shares one rate-limit bucket.
+app.set('trust proxy', 1);
 
-//corrected manually
-app.get('/manifest.json', (req, res) => {
-    res.setHeader('Content-Type', 'application/manifest+json');
-    res.sendFile(path.join(__dirname, 'public', 'manifest.json'));
-});
-app.get('/sw.js', (req, res) => {
-    res.setHeader('Content-Type', 'application/javascript');
-    res.sendFile(path.join(__dirname, 'public', 'sw.js'));
-});
-app.get('/icons/icon-192.png', (req, res) => {
-    res.setHeader('Content-Type', 'image/png');
-    res.sendFile(path.join(__dirname, 'public', 'icons', 'icon-192.png'));
-});
-app.get('/icons/icon-512.png', (req, res) => {
-    res.setHeader('Content-Type', 'image/png');
-    res.sendFile(path.join(__dirname, 'public', 'icons', 'icon-512.png'));
-});
-//corrected manually
+/* ---------------------------------------------------------------- security */
 
+const CDN = ['https://cdnjs.cloudflare.com', 'https://cdn.jsdelivr.net', 'https://unpkg.com'];
 
-
-// Database Connection Pool
-const db = mysql.createPool({
-    host: process.env.DB_HOST || 'localhost',
-    user: process.env.DB_USER || 'root',
-    password: process.env.DB_PASSWORD || '',
-    database: process.env.DB_NAME || 'lost_found_db',
-    port: process.env.DB_PORT || 3306,
-    ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
-    waitForConnections: true,
-    connectionLimit: 10,
-    queueLimit: 0,
-    enableKeepAlive: true,
-    keepAliveInitialDelay: 0
-});
-
-// Test the connection
-db.getConnection((err, connection) => {
-    if (err) {
-        console.error('Database connection failed:', err);
-    } else {
-        console.log('Connected to MySQL Database');
-        connection.release();
-    }
-});
-
-// Email Transporter Configuration
-const transporter = nodemailer.createTransport({
-    service: 'gmail', // You can change this to your preferred email service
-    auth: {
-        user: process.env.EMAIL_USER, // Your email address
-        pass: process.env.EMAIL_PASS  // Your email app password (not your regular password)
-    }
-});
-
-// API Endpoints
-
-const multer = require('multer');
-const fs = require('fs');
-
-const cloudinary = require('cloudinary').v2;
-const { CloudinaryStorage } = require('multer-storage-cloudinary');
-
-// Configure Cloudinary
-cloudinary.config({
-    cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
-    api_key: process.env.CLOUDINARY_API_KEY,
-    api_secret: process.env.CLOUDINARY_API_SECRET
-});
-
-// Configure Multer for Cloudinary storage
-const storage = new CloudinaryStorage({
-    cloudinary: cloudinary,
-    params: {
-        folder: 'lost_found_platform',
-        allowed_formats: ['jpg', 'png', 'jpeg', 'webp'],
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", ...CDN],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', ...CDN],
+        fontSrc: ["'self'", 'https://fonts.gstatic.com', ...CDN],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com', 'https://*.tile.openstreetmap.org'],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        frameAncestors: ["'none'"]
+      }
     },
+    // Cross-origin isolation would block the CDN assets above.
+    crossOriginEmbedderPolicy: false
+  })
+);
+
+app.use(cors({ origin: process.env.CORS_ORIGIN || true, methods: ['GET', 'POST'] }));
+app.use(express.json({ limit: '32kb' }));
+app.use(express.urlencoded({ extended: false, limit: '32kb' }));
+
+const limiter = (windowMs, max, message) =>
+  rateLimit({
+    windowMs,
+    max,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: message }
+  });
+
+// NOTE: the default store is per-instance memory. On Vercel each warm isolate
+// keeps its own counters, so these are a speed bump against casual scripted
+// abuse, not a hard global cap. See README for the Redis-backed upgrade.
+const readLimiter = limiter(60000, 120, 'Too many requests. Try again shortly.');
+const writeLimiter = limiter(15 * 60000, 5, 'Too many reports from this address. Try again in 15 minutes.');
+const claimLimiter = limiter(15 * 60000, 10, 'Too many claims from this address. Try again in 15 minutes.');
+
+/* ----------------------------------------------------------------- statics */
+
+app.use(
+  express.static(path.join(__dirname, 'public'), {
+    setHeaders: (res, filePath) => {
+      if (filePath.endsWith('manifest.json')) {
+        res.setHeader('Content-Type', 'application/manifest+json');
+      }
+      // The service worker must never be served stale or it can pin an old
+      // build in place indefinitely.
+      if (filePath.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
+    }
+  })
+);
+
+/* ----------------------------------------------------------------- uploads */
+
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key: process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET
 });
 
-const upload = multer({ storage: storage });
+class UploadError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'UploadError';
+    this.status = 400;
+  }
+}
 
-// API Endpoints
+const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
+// Vercel caps serverless request bodies at 4.5 MB; stay clear of the ceiling
+// so oversized uploads fail as a readable JSON error, not an opaque 413.
+const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
-// Get all items
-app.get('/api/items', (req, res) => {
-    const sql = 'SELECT * FROM items ORDER BY created_at DESC';
-    db.query(sql, (err, results) => {
-        if (err) {
-            return res.status(500).json({ error: err.message });
-        }
-        res.json(results);
-    });
+const upload = multer({
+  storage: new CloudinaryStorage({
+    cloudinary,
+    params: {
+      folder: 'lost_found_platform',
+      allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
+      transformation: [{ width: 1600, height: 1600, crop: 'limit', quality: 'auto:good' }]
+    }
+  }),
+  limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 20 },
+  // Reject by declared type before a single byte reaches Cloudinary.
+  fileFilter: (req, file, cb) => {
+    if (!ALLOWED_MIME.has(file.mimetype)) {
+      return cb(new UploadError('Only JPEG, PNG and WebP images are accepted.'));
+    }
+    cb(null, true);
+  }
 });
 
-// Report a new item
-app.post('/api/items', upload.single('image'), (req, res) => {
-    const { type, item_name, location, date_found_lost, time_found_lost, contact_info, unique_identifiers, latitude, longitude } = req.body;
+/** Run multer and convert its errors into clean 400s instead of crashes. */
+const handleUpload = (req, res, next) =>
+  upload.single('image')(req, res, (err) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError) {
+      const msg =
+        err.code === 'LIMIT_FILE_SIZE'
+          ? 'Image is larger than 4 MB. Please choose a smaller photo.'
+          : 'Image upload rejected.';
+      return res.status(400).json({ error: msg });
+    }
+    if (err instanceof UploadError) return res.status(400).json({ error: err.message });
+    console.error('[upload] cloudinary failure', { message: err.message });
+    return res.status(502).json({ error: 'Image upload failed. Please try again.' });
+  });
 
-    // Construct image URL from uploaded file
-    let image_url = '';
-    if (req.file) {
-        image_url = req.file.path; // Cloudinary URL
-    } else {
-        image_url = 'https://via.placeholder.com/300x200?text=No+Image';
+/* ------------------------------------------------------------------- utils */
+
+/**
+ * Wrap an async handler so a rejected promise reaches the error middleware
+ * instead of terminating the process.
+ */
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+const PUBLIC_COLUMNS = `id, type, item_name, location, date_found_lost, time_found_lost,
+  unique_identifiers, image_url, status, latitude, longitude, created_at`;
+
+const IP_SALT = process.env.IP_SALT || 'inocreal-default-salt';
+
+const hashIp = (ip) =>
+  crypto.createHash('sha256').update(String(ip) + IP_SALT).digest('hex').slice(0, 32);
+
+const baseUrl = (req) => process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`;
+
+const page = (title, body) => `<!doctype html><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title} - Inocreal</title>
+<style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:grid;
+place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}
+a{color:#7dd3fc}main{max-width:32rem}</style>
+<main><h1>${title}</h1><p>${body}</p><p><a href="/">Back to Inocreal</a></p></main>`;
+
+/* ------------------------------------------------------------------ routes */
+
+app.get(
+  '/api/health',
+  wrap(async (req, res) => {
+    await db.query('SELECT 1');
+    res.json({ ok: true, mail: mailer.configured });
+  })
+);
+
+/**
+ * Public feed. Deliberately omits contact_info and resolve_token, and hides
+ * items that have already been reunited with their owner.
+ */
+app.get(
+  '/api/items',
+  readLimiter,
+  wrap(async (req, res) => {
+    const [rows] = await db.query(
+      `SELECT ${PUBLIC_COLUMNS} FROM items WHERE status = 'OPEN' ORDER BY created_at DESC LIMIT 200`
+    );
+    res.json(rows);
+  })
+);
+
+app.post(
+  '/api/items',
+  writeLimiter,
+  handleUpload,
+  wrap(async (req, res) => {
+    const { errors, value } = validateItem(req.body || {});
+    if (errors.length) return res.status(400).json({ error: errors[0], errors });
+
+    const imageUrl = req.file ? req.file.path : null;
+    const resolveToken = crypto.randomBytes(32).toString('hex');
+
+    const [result] = await db.query(
+      `INSERT INTO items (type, item_name, location, date_found_lost, time_found_lost,
+         contact_info, unique_identifiers, image_url, latitude, longitude, resolve_token)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        value.type,
+        value.item_name,
+        value.location,
+        value.date_found_lost,
+        value.time_found_lost,
+        value.contact_info,
+        value.unique_identifiers,
+        imageUrl,
+        value.latitude,
+        value.longitude,
+        resolveToken
+      ]
+    );
+
+    // Email is best-effort: a mail outage must not lose a report that is
+    // already committed, but the response says plainly whether it went out.
+    let emailed = false;
+    if (value.contact_kind === 'email') {
+      const resolveUrl = `${baseUrl(req)}/api/items/${result.insertId}/resolve?token=${resolveToken}`;
+      const mail = mailer.reportConfirmation(value, resolveUrl);
+      emailed = (await mailer.send({ to: value.contact_info, ...mail })).sent;
     }
 
-    const sql = 'INSERT INTO items (type, item_name, location, date_found_lost, time_found_lost, contact_info, unique_identifiers, image_url, latitude, longitude) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)';
-
-    db.query(sql, [type, item_name, location, date_found_lost, time_found_lost, contact_info, unique_identifiers, image_url, latitude, longitude], (err, result) => {
-        if (err) {
-            return res.status(500).json({ error: err.message });
-        }
-        // Simple matching logic (Mock)
-        console.log(`New ${type} item reported: ${item_name}. Checking for matches...`);
-
-        // Send Confirmation Email
-        if (contact_info.includes('@')) {
-            const mailOptions = {
-                from: process.env.EMAIL_USER,
-                to: contact_info,
-                subject: `Confirmation: You reported a ${type} item - Inocreal`,
-                html: `
-                    <div style="font-family: Arial, sans-serif; color: #333;">
-                        <h2 style="color: #38bdf8;">Inocreal Lost & Found</h2>
-                        <p>Hello,</p>
-                        <p>You have successfully reported a <strong>${type}</strong> item: <strong>${item_name}</strong>.</p>
-                        <p><strong>Details:</strong></p>
-                        <ul>
-                            <li><strong>Location:</strong> ${location}</li>
-                            <li><strong>Date:</strong> ${date_found_lost}</li>
-                            <li><strong>Time:</strong> ${time_found_lost}</li>
-                        </ul>
-                        <p>We will notify you if we find a match!</p>
-                        <br>
-                        <p>Best regards,</p>
-                        <p>The Inocreal Team</p>
-                    </div>
-                `
-            };
-
-            transporter.sendMail(mailOptions, (error, info) => {
-                if (error) {
-                    console.log('Error sending email:', error);
-                } else {
-                    console.log('Email sent: ' + info.response);
-                }
-            });
-        }
-
-        res.json({ message: 'Item reported successfully', id: result.insertId });
+    res.status(201).json({
+      message: 'Item reported successfully',
+      id: result.insertId,
+      confirmation_email_sent: emailed
     });
+  })
+);
+
+/**
+ * Claim relay. The claimant's message is forwarded to the reporter by email;
+ * the reporter's contact details never enter a response body.
+ */
+app.post(
+  '/api/items/:id/claim',
+  claimLimiter,
+  wrap(async (req, res) => {
+    if (!validId(req.params.id)) return res.status(400).json({ error: 'Invalid item id' });
+
+    const { errors, value } = validateClaim(req.body || {});
+    if (errors.length) return res.status(400).json({ error: errors[0], errors });
+
+    const [rows] = await db.query(
+      'SELECT id, type, item_name, location, contact_info, status FROM items WHERE id = ?',
+      [req.params.id]
+    );
+    const item = rows[0];
+    if (!item) return res.status(404).json({ error: 'Item not found' });
+    if (item.status === 'CLAIMED') {
+      return res.status(409).json({ error: 'This item is already closed.' });
+    }
+
+    await db.query(
+      'INSERT INTO claims (item_id, claimant_contact, message, submitter_hash) VALUES (?, ?, ?, ?)',
+      [item.id, value.claimant_contact, value.message, hashIp(req.ip)]
+    );
+
+    let delivered = false;
+    if (item.contact_info.includes('@')) {
+      const mail = mailer.claimNotification(item, value);
+      delivered = (await mailer.send({ to: item.contact_info, ...mail })).sent;
+    }
+    if (value.claimant_kind === 'email') {
+      await mailer.send({ to: value.claimant_contact, ...mailer.claimReceipt(item) });
+    }
+
+    res.status(201).json({
+      message: delivered
+        ? 'Your message was sent to the person who reported this item.'
+        : 'Your claim was recorded. We will pass it on as soon as we can reach them.',
+      delivered
+    });
+  })
+);
+
+/** Close a report. Authorised by the capability token emailed to the reporter. */
+app.get(
+  '/api/items/:id/resolve',
+  writeLimiter,
+  wrap(async (req, res) => {
+    const token = String(req.query.token || '');
+    if (!validId(req.params.id) || !/^[a-f0-9]{64}$/.test(token)) {
+      return res.status(400).type('html').send(page('Invalid link', 'That link is not valid.'));
+    }
+
+    const [result] = await db.query(
+      `UPDATE items SET status = 'CLAIMED', resolved_at = CURRENT_TIMESTAMP
+       WHERE id = ? AND resolve_token = ? AND status = 'OPEN'`,
+      [req.params.id, token]
+    );
+
+    if (result.affectedRows === 0) {
+      return res
+        .status(404)
+        .type('html')
+        .send(page('Nothing to close', 'This report is already closed, or the link is not valid.'));
+    }
+
+    res
+      .type('html')
+      .send(
+        page(
+          'Report closed',
+          'Thanks - this item is now marked as claimed and has been removed from the public feed.'
+        )
+      );
+  })
+);
+
+/* --------------------------------------------------------- error handling */
+
+app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+
+// Last line of defence. Anything thrown anywhere above lands here and becomes
+// a generic 500 - internal messages are logged, never returned to the caller.
+app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+  const status = err.status || 500;
+  console.error('[error]', { path: req.path, status, message: err.message, code: err.code });
+  if (res.headersSent) return;
+  res.status(status).json({
+    error: status === 500 ? 'Something went wrong on our end. Please try again.' : err.message
+  });
 });
 
-// Notification Endpoint (Polling)
-app.get('/api/notifications', (req, res) => {
-    // Mock notifications
-    // In a real app, this would check a notifications table for the current user
-    res.json([]);
-});
+// A crash in a callback would otherwise take the whole function down silently.
+process.on('unhandledRejection', (reason) => console.error('[fatal] unhandled rejection', reason));
+process.on('uncaughtException', (err) => console.error('[fatal] uncaught exception', err));
 
-// Cloudinary Upload Stub
-app.post('/api/upload', (req, res) => {
-    // In a real implementation, this would handle image upload to Cloudinary
-    // For this demo, we'll assume the frontend handles the upload or sends a URL
-    res.json({ message: 'Upload endpoint ready' });
-});
+if (require.main === module) {
+  app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
+}
 
-// Start Server
-app.listen(PORT, () => {
-    console.log(`Server running on http://localhost:${PORT}`);
-});
+module.exports = app;
