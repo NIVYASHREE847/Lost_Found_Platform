@@ -54,7 +54,10 @@ const limiter = (windowMs, max, message) =>
     max,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { error: message }
+    message: { error: message },
+    // The suite deliberately drives the same endpoint many times in a row.
+    // Gated on NODE_ENV so this can never be switched off in production.
+    skip: () => process.env.NODE_ENV === 'test'
   });
 
 // NOTE: the default store is per-instance memory. On Vercel each warm isolate
@@ -319,7 +322,7 @@ app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
 // Last line of defence. Anything thrown anywhere above lands here and becomes
 // a generic 500 - internal messages are logged, never returned to the caller.
-app.use((err, req, res, next) => { // eslint-disable-line no-unused-vars
+app.use((err, req, res, _next) => {
   const status = err.status || 500;
   console.error('[error]', { path: req.path, status, message: err.message, code: err.code });
   if (res.headersSent) return;

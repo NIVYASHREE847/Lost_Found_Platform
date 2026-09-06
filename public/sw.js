@@ -73,7 +73,7 @@ async function networkFirst(request) {
     const cache = await caches.open(SHELL_CACHE);
     cache.put(request, response.clone());
     return response;
-  } catch (err) {
+  } catch {
     const cached = (await caches.match(request)) || (await caches.match('/index.html'));
     return cached || caches.match('/offline.html');
   }

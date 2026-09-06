@@ -1,0 +1,104 @@
+/**
+ * Boots the real Express app against an in-memory fake of lib/db, so the
+ * smoke tests exercise routing, validation, privacy and error handling
+ * without needing a live TiDB cluster or sending real email.
+ */
+const Module = require('module');
+
+const dbPath = require.resolve('../lib/db');
+const mailPath = require.resolve('../lib/mailer');
+const serverPath = require.resolve('../server');
+
+function makeApp({ items = [], failQuery = false } = {}) {
+  const state = {
+    items: items.map((it, i) => ({
+      id: i + 1,
+      status: 'OPEN',
+      resolve_token: 'a'.repeat(64),
+      contact_info: 'finder@example.com',
+      latitude: null,
+      longitude: null,
+      created_at: new Date().toISOString(),
+      ...it
+    })),
+    claims: [],
+    sent: []
+  };
+
+  const query = async (sql, params = []) => {
+    if (failQuery) throw Object.assign(new Error('ECONNREFUSED deep internal detail'), { code: 'ECONNREFUSED' });
+    const text = String(sql).replace(/\s+/g, ' ');
+
+    if (/^SELECT 1/.test(text)) return [[{ 1: 1 }]];
+
+    if (/FROM items WHERE status = 'OPEN'/.test(text)) {
+      // Project exactly the columns the SELECT asks for. Returning whole rows
+      // here would make the "feed hides contact_info" test pass no matter what
+      // the real query does.
+      const columns = text
+        .replace(/^SELECT /, '')
+        .replace(/ FROM items.*$/, '')
+        .split(',')
+        .map((c) => c.trim());
+      return [
+        state.items
+          .filter((i) => i.status === 'OPEN')
+          .map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])))
+      ];
+    }
+    if (/FROM items WHERE id = \?/.test(text)) {
+      return [state.items.filter((i) => i.id === Number(params[0]))];
+    }
+    if (/^INSERT INTO items/.test(text)) {
+      const id = state.items.length + 1;
+      state.items.push({
+        id,
+        type: params[0], item_name: params[1], location: params[2],
+        date_found_lost: params[3], time_found_lost: params[4],
+        contact_info: params[5], unique_identifiers: params[6],
+        image_url: params[7], latitude: params[8], longitude: params[9],
+        resolve_token: params[10], status: 'OPEN', created_at: new Date().toISOString()
+      });
+      return [{ insertId: id }];
+    }
+    if (/^INSERT INTO claims/.test(text)) {
+      state.claims.push({ item_id: params[0], claimant_contact: params[1], message: params[2] });
+      return [{ insertId: state.claims.length }];
+    }
+    if (/^UPDATE items SET status = 'CLAIMED'/.test(text)) {
+      const item = state.items.find(
+        (i) => i.id === Number(params[0]) && i.resolve_token === params[1] && i.status === 'OPEN'
+      );
+      if (item) item.status = 'CLAIMED';
+      return [{ affectedRows: item ? 1 : 0 }];
+    }
+    if (/^DELETE FROM/.test(text)) return [{ affectedRows: 0 }];
+    throw new Error('Unhandled SQL in test fake: ' + text.slice(0, 80));
+  };
+
+  // Replace the two modules with fakes, then load a fresh copy of the app.
+  for (const p of [dbPath, mailPath, serverPath]) delete require.cache[p];
+
+  require.cache[dbPath] = new Module(dbPath, null);
+  require.cache[dbPath].filename = dbPath;
+  require.cache[dbPath].loaded = true;
+  require.cache[dbPath].exports = { db: { query }, sslEnabled: true, host: 'test' };
+
+  const realMailer = require('../lib/mailer');
+  require.cache[mailPath] = new Module(mailPath, null);
+  require.cache[mailPath].filename = mailPath;
+  require.cache[mailPath].loaded = true;
+  require.cache[mailPath].exports = {
+    ...realMailer,
+    configured: true,
+    send: async (msg) => {
+      state.sent.push(msg);
+      return { sent: true, id: 'test' };
+    }
+  };
+
+  const app = require('../server');
+  return { app, state };
+}
+
+module.exports = { makeApp };
