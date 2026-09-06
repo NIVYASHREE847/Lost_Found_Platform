@@ -1,54 +1,94 @@
-const CACHE_NAME = 'inocreal-v10';
-const ASSETS_TO_CACHE = [
-    './',
-    './index.html',
-    './PandP.html',
-    './TandC.html',
-    './style.css',
-    './script.js',
-    './logo.png',
-    './favicon.png',
-    './icons/icon-192.png',
-    './icons/icon-512.png',
-    './manifest.json'
-    // External assets removed to prevent loading hangs. 
-    // The browser will still cache them via standard HTTP cache.
+/**
+ * Inocreal service worker.
+ *
+ * The previous version was cache-first for every request, so a deployed fix
+ * never reached anyone who had already loaded the site until CACHE_NAME was
+ * bumped by hand — which is why the constant had already reached v10. The
+ * strategy is now split by request type:
+ *
+ *   navigations  -> network-first, falling back to the cached shell offline
+ *   static assets-> stale-while-revalidate (fast, self-healing)
+ *   /api/*       -> never cached; a stale lost-and-found feed is worse than none
+ */
+const VERSION = 'v11';
+const SHELL_CACHE = `inocreal-shell-${VERSION}`;
+const ASSET_CACHE = `inocreal-assets-${VERSION}`;
+
+const SHELL_ASSETS = [
+  '/',
+  '/index.html',
+  '/PandP.html',
+  '/TandC.html',
+  '/style.css',
+  '/script.js',
+  '/logo.png',
+  '/favicon.png',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/manifest.json',
+  '/offline.html'
 ];
 
-// Install Service Worker
 self.addEventListener('install', (event) => {
-    self.skipWaiting(); // Force activation
-    event.waitUntil(
-        caches.open(CACHE_NAME).then((cache) => {
-            return cache.addAll(ASSETS_TO_CACHE).catch(err => {
-                console.log('Service Worker: Cache failed for some assets', err);
-                // Don't fail the entire installation if some assets fail
-                return Promise.resolve();
-            });
-        })
-    );
+  event.waitUntil(
+    caches.open(SHELL_CACHE).then((cache) =>
+      // addAll is all-or-nothing; add each asset separately so one 404 cannot
+      // abort the whole install.
+      Promise.allSettled(SHELL_ASSETS.map((url) => cache.add(url)))
+    ).then(() => self.skipWaiting())
+  );
 });
 
-// Activate Service Worker
 self.addEventListener('activate', (event) => {
-    event.waitUntil(
-        caches.keys().then((keys) => {
-            return Promise.all(
-                keys.map((key) => {
-                    if (key !== CACHE_NAME) {
-                        return caches.delete(key);
-                    }
-                })
-            );
-        }).then(() => self.clients.claim()) // Take control immediately
-    );
+  const keep = new Set([SHELL_CACHE, ASSET_CACHE]);
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) => Promise.all(keys.filter((k) => !keep.has(k)).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
 });
 
-// Fetch Assets
 self.addEventListener('fetch', (event) => {
-    event.respondWith(
-        caches.match(event.request).then((cachedResponse) => {
-            return cachedResponse || fetch(event.request);
-        })
-    );
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return; // let the CDNs use HTTP cache
+
+  // Never serve a cached feed: an item may have been claimed since.
+  if (url.pathname.startsWith('/api/')) return;
+
+  if (request.mode === 'navigate') {
+    event.respondWith(networkFirst(request));
+    return;
+  }
+
+  event.respondWith(staleWhileRevalidate(request));
 });
+
+async function networkFirst(request) {
+  try {
+    const response = await fetch(request);
+    const cache = await caches.open(SHELL_CACHE);
+    cache.put(request, response.clone());
+    return response;
+  } catch (err) {
+    const cached = (await caches.match(request)) || (await caches.match('/index.html'));
+    return cached || caches.match('/offline.html');
+  }
+}
+
+async function staleWhileRevalidate(request) {
+  const cache = await caches.open(ASSET_CACHE);
+  const cached = await cache.match(request);
+
+  const network = fetch(request)
+    .then((response) => {
+      if (response && response.status === 200) cache.put(request, response.clone());
+      return response;
+    })
+    .catch(() => null);
+
+  return cached || (await network) || new Response('', { status: 504, statusText: 'Offline' });
+}
