@@ -95,10 +95,16 @@
   const itemsGrid = $('items-grid');
   const itemsMapEl = $('items-map');
   const searchInput = $('item-search');
+  const heroSearch = $('hero-search');
+  const heroForm = $('hero-search-form');
   const toggleViewBtn = $('toggle-view');
   const toggleViewLabel = $('toggle-view-label');
+  const resultCount = $('result-count');
+  const chips = [...document.querySelectorAll('.chip')];
 
   let allItems = [];
+  let visibleItems = [];
+  let activeType = 'ALL';
   let isMapView = false;
   let itemsMap = null;
   let markers = [];
@@ -111,24 +117,13 @@
   };
   const formatTime = (v) => (typeof v === 'string' ? v.slice(0, 5) : '');
 
+  const claimLabel = (item) => (item.type === 'FOUND' ? 'This is mine' : 'I found this');
+
   function metaLine(icon, text) {
     const p = document.createElement('p');
     p.className = 'item-card__meta';
     p.append(svg(icon), document.createTextNode(text));
     return p;
-  }
-
-  function claimButton(item, extraClass) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = `btn ${extraClass} claim-btn`;
-    btn.dataset.id = item.id;
-    btn.dataset.item = item.item_name;
-    btn.append(
-      svg('i-message'),
-      document.createTextNode(item.type === 'FOUND' ? 'This is mine' : 'I found this')
-    );
-    return btn;
   }
 
   function placeholderMedia() {
@@ -142,34 +137,45 @@
     return box;
   }
 
+  function mediaFor(item, alt) {
+    if (!item.image_url) return placeholderMedia();
+    const img = document.createElement('img');
+    img.src = item.image_url;
+    img.alt = alt;
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.width = 400;
+    img.height = 300;
+    img.addEventListener('error', () => img.replaceWith(placeholderMedia()), { once: true });
+    return img;
+  }
+
+  /**
+   * The whole card is one control. Previously only a button inside it was
+   * clickable, and the distinguishing details the reporter typed were never
+   * rendered anywhere at all.
+   */
   function itemCard(item) {
     const card = document.createElement('article');
     card.className = 'item-card';
 
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'item-card__button';
+    button.dataset.id = item.id;
+    // No aria-label here on purpose. The button's own text already names it,
+    // and an aria-label that omits that visible text fails WCAG 2.5.3
+    // (Label in Name), which breaks voice control: a user saying "This is
+    // mine" would not match the element.
+
     const media = document.createElement('div');
     media.className = 'item-card__media';
-
-    // A themed element rather than a data-URI image: a baked-in placeholder
-    // colour is a bright block in dark mode and cannot follow the tokens.
-    if (item.image_url) {
-      const img = document.createElement('img');
-      img.src = item.image_url;
-      img.alt = `Photo of ${item.item_name}`;
-      img.loading = 'lazy';
-      img.decoding = 'async';
-      img.width = 400;
-      img.height = 300;
-      img.addEventListener('error', () => img.replaceWith(placeholderMedia()), { once: true });
-      media.appendChild(img);
-    } else {
-      media.appendChild(placeholderMedia());
-    }
+    media.append(mediaFor(item, 'Photo of ' + item.item_name));
 
     const tag = document.createElement('span');
     const type = item.type === 'FOUND' ? 'FOUND' : 'LOST';
-    tag.className = `tag tag--${type}`;
+    tag.className = 'tag tag--' + type;
     tag.textContent = type;
-
     media.appendChild(tag);
 
     const body = document.createElement('div');
@@ -179,36 +185,53 @@
     title.className = 'item-card__title';
     title.textContent = item.item_name;
 
-    const actions = document.createElement('div');
-    actions.className = 'item-card__actions';
-    actions.appendChild(claimButton(item, 'btn--secondary btn--block'));
-
     body.append(
       title,
       metaLine('i-pin', item.location),
-      metaLine('i-clock', `${formatDate(item.date_found_lost)} · ${formatTime(item.time_found_lost)}`),
-      actions
+      metaLine('i-clock', formatDate(item.date_found_lost) + ' · ' + formatTime(item.time_found_lost))
     );
 
-    card.append(media, body);
+    if (item.unique_identifiers) {
+      const marks = document.createElement('p');
+      marks.className = 'item-card__marks';
+      marks.textContent = item.unique_identifiers;
+      body.appendChild(marks);
+    }
+
+    const cta = document.createElement('span');
+    cta.className = 'item-card__cta';
+    cta.append(document.createTextNode(claimLabel(item)), svg('i-arrow'));
+    body.appendChild(cta);
+
+    button.append(media, body);
+    card.appendChild(button);
     return card;
   }
 
-  function feedState(icon, message) {
+  function feedState(icon, message, actionLabel, onAction) {
     const wrap = document.createElement('div');
     wrap.className = 'feed-state';
     const p = document.createElement('p');
     p.textContent = message;
     wrap.append(svg(icon), p);
+
+    if (actionLabel) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn--secondary btn--sm';
+      btn.textContent = actionLabel;
+      btn.addEventListener('click', onAction);
+      wrap.appendChild(btn);
+    }
     return wrap;
   }
 
   function showSkeletons(n = 6) {
     itemsGrid.replaceChildren();
     for (let i = 0; i < n; i += 1) {
-      const s = document.createElement('div');
-      s.className = 'skeleton-card';
-      itemsGrid.appendChild(s);
+      const sk = document.createElement('div');
+      sk.className = 'skeleton-card';
+      itemsGrid.appendChild(sk);
     }
   }
 
@@ -216,12 +239,21 @@
     itemsGrid.setAttribute('aria-busy', 'false');
     itemsGrid.replaceChildren();
 
+    const total = allItems.length;
+    if (!total) {
+      resultCount.textContent = '';
+      itemsGrid.appendChild(feedState('i-inbox', 'No items reported yet. Be the first to post one.'));
+      return;
+    }
+
+    resultCount.textContent =
+      items.length === total
+        ? total + (total === 1 ? ' item' : ' items')
+        : items.length + ' of ' + total + ' items';
+
     if (!items.length) {
       itemsGrid.appendChild(
-        feedState(
-          'i-inbox',
-          allItems.length ? 'Nothing matches that search.' : 'No items reported yet. Be the first.'
-        )
+        feedState('i-search', 'Nothing matches those filters.', 'Clear filters', resetFilters)
       );
       return;
     }
@@ -233,16 +265,57 @@
 
   function applyFilter() {
     const q = searchInput.value.toLowerCase().trim();
-    const filtered = !q
-      ? allItems
-      : allItems.filter((item) =>
-          [item.item_name, item.location, item.type, item.unique_identifiers]
-            .filter(Boolean)
-            .some((field) => String(field).toLowerCase().includes(q))
-        );
 
-    renderItems(filtered);
-    if (isMapView) populateMap(filtered);
+    visibleItems = allItems.filter((item) => {
+      if (activeType !== 'ALL' && item.type !== activeType) return false;
+      if (!q) return true;
+      return [item.item_name, item.location, item.unique_identifiers]
+        .filter(Boolean)
+        .some((field) => String(field).toLowerCase().includes(q));
+    });
+
+    renderItems(visibleItems);
+    if (isMapView) populateMap(visibleItems);
+  }
+
+  function resetFilters() {
+    activeType = 'ALL';
+    searchInput.value = '';
+    if (heroSearch) heroSearch.value = '';
+    chips.forEach((c) => {
+      const on = c.dataset.filter === 'ALL';
+      c.classList.toggle('is-active', on);
+      c.setAttribute('aria-pressed', String(on));
+    });
+    applyFilter();
+  }
+
+  chips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+      activeType = chip.dataset.filter;
+      chips.forEach((c) => {
+        const on = c === chip;
+        c.classList.toggle('is-active', on);
+        c.setAttribute('aria-pressed', String(on));
+      });
+      applyFilter();
+    });
+  });
+
+  let filterTimer;
+  searchInput.addEventListener('input', () => {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(applyFilter, 120);
+  });
+
+  // The hero search is the same filter, reached from the top of the page.
+  if (heroForm) {
+    heroForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      searchInput.value = heroSearch.value;
+      applyFilter();
+      document.getElementById('feed').scrollIntoView({ behavior: 'smooth' });
+    });
   }
 
   async function fetchItems() {
@@ -251,27 +324,23 @@
       const response = await fetch('/api/items');
       // An error response is an object, not an array. Passing that straight
       // into the renderer used to throw and leave the feed silently blank.
-      if (!response.ok) throw new Error(`Feed responded ${response.status}`);
+      if (!response.ok) throw new Error('Feed responded ' + response.status);
       const data = await response.json();
       if (!Array.isArray(data)) throw new Error('Unexpected feed shape');
 
       allItems = data;
       applyFilter();
+      openFromHash();
     } catch (err) {
       console.error('Could not load items:', err);
       allItems = [];
       itemsGrid.setAttribute('aria-busy', 'false');
+      resultCount.textContent = '';
       itemsGrid.replaceChildren(
-        feedState('i-alert', "We couldn't load recent items. Please refresh to try again.")
+        feedState('i-alert', "We couldn't load recent items.", 'Try again', fetchItems)
       );
     }
   }
-
-  let filterTimer;
-  searchInput.addEventListener('input', () => {
-    clearTimeout(filterTimer);
-    filterTimer = setTimeout(applyFilter, 120);
-  });
 
   /* ---------------------------------------------------------------- 5. map */
 
@@ -303,10 +372,16 @@
     maps.rel = 'noopener noreferrer';
     maps.href =
       'https://www.google.com/maps/search/?api=1&query=' +
-      encodeURIComponent(`${Number(item.latitude)},${Number(item.longitude)}`);
+      encodeURIComponent(Number(item.latitude) + ',' + Number(item.longitude));
     maps.textContent = 'Open in Google Maps';
 
-    actions.append(maps, claimButton(item, 'btn--primary btn--sm'));
+    const details = document.createElement('button');
+    details.type = 'button';
+    details.className = 'btn btn--primary btn--sm popup-detail-btn';
+    details.dataset.id = item.id;
+    details.textContent = 'View details';
+
+    actions.append(maps, details);
     wrap.append(title, metaLine('i-pin', item.location), actions);
     return wrap;
   }
@@ -508,24 +583,25 @@
     }
   });
 
-  /* -------------------------------------------------------- 9. claim modal */
+  /* ------------------------------------------- 9. item detail + claim relay */
 
-  const claimModal = $('claim-modal');
+  const itemModal = $('item-modal');
   const claimForm = $('claim-form');
   const claimStatus = $('claim-status');
   const claimSubmit = $('claim-submit');
   const claimMessage = $('claim-message');
   const claimContact = $('claim-contact');
+  const startClaimBtn = $('start-claim');
   let lastFocused = null;
 
   function trapFocus(e) {
     if (e.key === 'Escape') {
-      closeClaim();
+      closeItem();
       return;
     }
     if (e.key !== 'Tab') return;
 
-    const focusable = [...claimModal.querySelectorAll('button, input, textarea, a[href]')].filter(
+    const focusable = [...itemModal.querySelectorAll('button, input, textarea, a[href]')].filter(
       (el) => !el.disabled && el.offsetParent !== null
     );
     if (!focusable.length) return;
@@ -541,34 +617,88 @@
     }
   }
 
-  function openClaim(id, name) {
+  function openItemDetail(id) {
+    const item = allItems.find((i) => String(i.id) === String(id));
+    if (!item) return;
+
     lastFocused = document.activeElement;
+
+    const media = $('detail-media');
+    media.replaceChildren(mediaFor(item, 'Photo of ' + item.item_name));
+
+    const tag = $('detail-tag');
+    const type = item.type === 'FOUND' ? 'FOUND' : 'LOST';
+    tag.className = 'tag tag--' + type;
+    tag.textContent = type;
+
+    $('detail-name').textContent = item.item_name;
+    $('detail-location').textContent = item.location;
+    $('detail-when').textContent =
+      formatDate(item.date_found_lost) + ' at ' + formatTime(item.time_found_lost);
+
+    // The reporter typed these to prove ownership later. Hiding them made the
+    // field pointless; showing them is the whole reason it is collected.
+    const marksRow = $('detail-marks-row');
+    if (item.unique_identifiers) {
+      $('detail-marks').textContent = item.unique_identifiers;
+      marksRow.hidden = false;
+    } else {
+      marksRow.hidden = true;
+    }
+
+    $('start-claim-label').textContent = claimLabel(item);
+    $('claim-item-id').value = item.id;
+
     claimForm.reset();
-    $('claim-item-id').value = id;
-    $('claim-item-name').textContent = name;
+    claimForm.hidden = true;
+    startClaimBtn.hidden = false;
     setStatus(claimStatus, '', null);
-    claimModal.classList.add('is-open');
-    claimModal.removeAttribute('aria-hidden');
+
+    itemModal.classList.add('is-open');
+    itemModal.removeAttribute('aria-hidden');
     document.body.style.overflow = 'hidden';
-    claimMessage.focus();
+    itemModal.querySelector('.modal__panel').scrollTop = 0;
+    itemModal.querySelector('[data-close]').focus();
     document.addEventListener('keydown', trapFocus);
+
+    // Deep link, so a listing can be shared or reopened on refresh.
+    history.replaceState(null, '', '#item-' + item.id);
   }
 
-  function closeClaim() {
-    if (!claimModal.classList.contains('is-open')) return;
-    claimModal.classList.remove('is-open');
-    claimModal.setAttribute('aria-hidden', 'true');
+  function closeItem() {
+    if (!itemModal.classList.contains('is-open')) return;
+    itemModal.classList.remove('is-open');
+    itemModal.setAttribute('aria-hidden', 'true');
     document.body.style.overflow = '';
     document.removeEventListener('keydown', trapFocus);
+    history.replaceState(null, '', location.pathname + location.search);
     if (lastFocused) lastFocused.focus();
   }
 
-  // One delegated listener: cards live in the grid, but Leaflet popups are
-  // attached outside it.
+  function openFromHash() {
+    const match = /^#item-(\d+)$/.exec(location.hash);
+    if (match) openItemDetail(match[1]);
+  }
+
+  startClaimBtn.addEventListener('click', () => {
+    startClaimBtn.hidden = true;
+    claimForm.hidden = false;
+    claimMessage.focus();
+  });
+
   document.addEventListener('click', (e) => {
-    const btn = e.target.closest('.claim-btn');
-    if (btn) openClaim(btn.dataset.id, btn.dataset.item);
-    if (e.target.closest('[data-close]') || e.target === claimModal) closeClaim();
+    const card = e.target.closest('.item-card__button');
+    if (card) openItemDetail(card.dataset.id);
+
+    const popupBtn = e.target.closest('.popup-detail-btn');
+    if (popupBtn) openItemDetail(popupBtn.dataset.id);
+
+    if (e.target.closest('[data-close]') || e.target === itemModal) closeItem();
+  });
+
+  window.addEventListener('hashchange', () => {
+    if (!location.hash) closeItem();
+    else openFromHash();
   });
 
   claimForm.addEventListener('input', (e) => clearInvalid(e.target));
@@ -604,7 +734,7 @@
 
     try {
       const id = encodeURIComponent($('claim-item-id').value);
-      const response = await fetch(`/api/items/${id}/claim`, {
+      const response = await fetch('/api/items/' + id + '/claim', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ message, claimant_contact: contact })
@@ -618,7 +748,7 @@
 
       setStatus(claimStatus, data.message, 'success');
       toast('Your message is on its way.', 'success');
-      setTimeout(closeClaim, 2200);
+      setTimeout(closeItem, 2200);
     } catch (err) {
       console.error('Claim failed:', err);
       setStatus(claimStatus, 'Network error. Please try again.', 'error');
@@ -635,7 +765,7 @@
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredPrompt = e;
-    installBtn.classList.add('is-visible');
+    installBtn.hidden = false;
   });
 
   installBtn.addEventListener('click', async () => {
@@ -643,11 +773,11 @@
     deferredPrompt.prompt();
     await deferredPrompt.userChoice;
     deferredPrompt = null;
-    installBtn.classList.remove('is-visible');
+    installBtn.hidden = true;
   });
 
   window.addEventListener('appinstalled', () => {
-    installBtn.classList.remove('is-visible');
+    installBtn.hidden = true;
     deferredPrompt = null;
     toast('Inocreal is installed.', 'success');
   });

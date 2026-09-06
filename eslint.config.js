@@ -28,7 +28,8 @@ module.exports = [
         setTimeout: 'readonly', setInterval: 'readonly', clearTimeout: 'readonly',
         FormData: 'readonly', Response: 'readonly', caches: 'readonly', self: 'readonly',
         Blob: 'readonly', URL: 'readonly', localStorage: 'readonly',
-        requestAnimationFrame: 'readonly', matchMedia: 'readonly' }
+        requestAnimationFrame: 'readonly', matchMedia: 'readonly',
+        history: 'readonly', location: 'readonly' }
     }
   },
   { ignores: ['node_modules/', 'public/**/*.min.js'] }

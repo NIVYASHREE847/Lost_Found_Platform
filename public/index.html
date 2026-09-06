@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Inocreal — Lost &amp; Found</title>
     <meta name="description"
-        content="Report something you lost or found. Anyone who recognises it sends you a message — your phone number and email stay private.">
+        content="Search what you lost, or post what you found. Anyone who recognises an item sends a message through us — contact details stay private.">
     <meta name="author" content="Inocreal">
     <meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#12120f" media="(prefers-color-scheme: dark)">
@@ -16,7 +16,7 @@
     <link rel="manifest" href="manifest.json?v=6">
 
     <link rel="preload" href="fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="style.css?v=2">
+    <link rel="stylesheet" href="style.css?v=3">
 
     <script>
         // Applied before first paint so the correct theme is painted once,
@@ -36,7 +36,7 @@
     <a class="skip-link" href="#main">Skip to content</a>
 
     <!-- Icon sprite. Replaces a ~70 KB Font Awesome stylesheet that was loaded
-         from a CDN to draw sixteen glyphs. -->
+         from a CDN to draw a handful of glyphs. -->
     <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
         <defs>
             <symbol id="i-pin" viewBox="0 0 24 24">
@@ -104,6 +104,16 @@
                 <circle cx="12" cy="12" r="2.5" />
                 <path d="M12 2v2m0 16v2M2 12h2m16 0h2" />
             </symbol>
+            <symbol id="i-tag" viewBox="0 0 24 24">
+                <path d="M3 12.5V4a1 1 0 0 1 1-1h8.5L21 11.5 12.5 20Z" />
+                <circle cx="7.5" cy="7.5" r="1.4" />
+            </symbol>
+            <symbol id="i-post" viewBox="0 0 24 24">
+                <path d="M12 5v14M5 12h14" />
+            </symbol>
+            <symbol id="i-arrow" viewBox="0 0 24 24">
+                <path d="M5 12h14m0 0-5-5m5 5-5 5" />
+            </symbol>
         </defs>
     </svg>
 
@@ -115,9 +125,18 @@
             </a>
 
             <nav class="site-nav" aria-label="Primary">
-                <a href="#report">Report an item</a>
                 <a href="#feed">Browse</a>
+                <a href="#report">Report an item</a>
             </nav>
+
+            <!-- Sits in the header rather than floating over the page, where it
+                 covered card content on small screens. -->
+            <button type="button" class="btn btn--ghost btn--sm install-btn" id="install-prompt" hidden>
+                <svg class="icon" aria-hidden="true">
+                    <use href="#i-download" />
+                </svg>
+                <span>Install</span>
+            </button>
 
             <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch theme">
                 <svg class="icon icon-sun" aria-hidden="true">
@@ -135,13 +154,88 @@
             <div class="hero__pattern" aria-hidden="true"></div>
             <div class="container hero__inner">
                 <p class="eyebrow">Free · No account needed</p>
-                <h1>Lost something? Someone may already have <em>found</em> it.</h1>
-                <p class="hero__lead">Post what you lost or found. Anyone who recognises it sends you a message
-                    through us — your phone number and email are never shown on this site.</p>
-                <div class="hero__actions">
-                    <a class="btn btn--primary" href="#report">Report an item</a>
-                    <a class="btn btn--secondary" href="#feed">Browse recent items</a>
+                <h1>Lost something? Start by <em>searching</em> for it.</h1>
+                <p class="hero__lead">Someone may have already handed it in. Search the board below, or post
+                    what you found — your phone number and email are never shown on this site.</p>
+
+                <!-- Search lives in the hero because searching, not posting, is
+                     what most visitors arrive to do. -->
+                <form class="hero__search" id="hero-search-form" role="search">
+                    <label class="visually-hidden" for="hero-search">Search lost and found items</label>
+                    <svg class="icon" aria-hidden="true">
+                        <use href="#i-search" />
+                    </svg>
+                    <input type="text" id="hero-search" placeholder="Umbrella, wallet, keys, Central Park…"
+                        autocomplete="off">
+                    <button type="submit" class="btn btn--primary">Search</button>
+                </form>
+
+                <p class="hero__alt">Found something instead? <a href="#report">Post it in a minute →</a></p>
+            </div>
+        </section>
+
+        <!-- ---------------------------------------------------- how it works -->
+        <section class="section section--alt" id="how">
+            <div class="container">
+                <ol class="steps">
+                    <li class="step-card">
+                        <span class="step-card__num">1</span>
+                        <h2>Post or search</h2>
+                        <p>Describe the item and add a photo. No sign-up, no account, nothing to remember.</p>
+                    </li>
+                    <li class="step-card">
+                        <span class="step-card__num">2</span>
+                        <h2>We pass the message</h2>
+                        <p>Whoever recognises it writes to you through us. Neither side ever sees the other's
+                            contact details on the site.</p>
+                    </li>
+                    <li class="step-card">
+                        <span class="step-card__num">3</span>
+                        <h2>You decide</h2>
+                        <p>Their message arrives in your inbox with a way to reply. Ask for proof, then arrange
+                            it however you like.</p>
+                    </li>
+                </ol>
+            </div>
+        </section>
+
+        <!-- --------------------------------------------------------- feed -->
+        <section class="section" id="feed">
+            <div class="container">
+                <div class="section__head">
+                    <h2>Recent items</h2>
+                    <p>Recognise something? Send a message and we will pass it on.</p>
                 </div>
+
+                <div class="feed-toolbar">
+                    <div class="search">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="#i-search" />
+                        </svg>
+                        <label class="visually-hidden" for="item-search">Search items</label>
+                        <input type="text" id="item-search" placeholder="Search items, places, details…"
+                            autocomplete="off">
+                    </div>
+                    <button type="button" class="btn btn--secondary" id="toggle-view" aria-pressed="false">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="#i-map" />
+                        </svg>
+                        <span id="toggle-view-label">Map view</span>
+                    </button>
+                </div>
+
+                <div class="feed-filters">
+                    <div class="chips" role="group" aria-label="Filter by type">
+                        <button type="button" class="chip is-active" data-filter="ALL" aria-pressed="true">All</button>
+                        <button type="button" class="chip" data-filter="LOST" aria-pressed="false">Lost</button>
+                        <button type="button" class="chip" data-filter="FOUND"
+                            aria-pressed="false">Found</button>
+                    </div>
+                    <p class="result-count" id="result-count" role="status" aria-live="polite"></p>
+                </div>
+
+                <div class="items-grid" id="items-grid" aria-busy="true"></div>
+                <div class="items-map" id="items-map" hidden></div>
             </div>
         </section>
 
@@ -178,8 +272,8 @@
                             <label for="unique_identifiers">Distinguishing details (optional)</label>
                             <textarea id="unique_identifiers" name="unique_identifiers" rows="3" maxlength="1000"
                                 placeholder="Scratches, stickers, what was inside, a serial number…"></textarea>
-                            <span class="hint">Details only the real owner would know help you tell a genuine claim
-                                from a chancer.</span>
+                            <span class="hint">Shown on the listing. Details only the real owner would know help
+                                you tell a genuine claim from a chancer.</span>
                         </div>
 
                         <div class="field" data-field="image">
@@ -247,7 +341,7 @@
                                 <svg class="icon" aria-hidden="true">
                                     <use href="#i-shield" />
                                 </svg>
-                                <span>This is never shown on the site and never sent to your browser. When someone
+                                <span>Never shown on the site and never sent to anyone's browser. When someone
                                     claims your item we email their message to you, and you decide whether to
                                     reply.</span>
                             </p>
@@ -257,36 +351,6 @@
                     <p class="form-status" id="report-status" role="status" aria-live="polite"></p>
                     <button type="submit" class="btn btn--primary btn--block" id="report-submit">Post this item</button>
                 </form>
-            </div>
-        </section>
-
-        <!-- --------------------------------------------------------- feed -->
-        <section class="section" id="feed">
-            <div class="container">
-                <div class="section__head">
-                    <h2>Recent items</h2>
-                    <p>Recognise something? Send a message and we will pass it on.</p>
-                </div>
-
-                <div class="feed-toolbar">
-                    <div class="search">
-                        <svg class="icon" aria-hidden="true">
-                            <use href="#i-search" />
-                        </svg>
-                        <label class="visually-hidden" for="item-search">Search items</label>
-                        <input type="text" id="item-search" placeholder="Search items, places, details…"
-                            autocomplete="off">
-                    </div>
-                    <button type="button" class="btn btn--secondary" id="toggle-view" aria-pressed="false">
-                        <svg class="icon" aria-hidden="true">
-                            <use href="#i-map" />
-                        </svg>
-                        <span id="toggle-view-label">Map view</span>
-                    </button>
-                </div>
-
-                <div class="items-grid" id="items-grid" aria-live="polite" aria-busy="true"></div>
-                <div class="items-map" id="items-map" hidden></div>
             </div>
         </section>
     </main>
@@ -302,67 +366,102 @@
         </div>
     </footer>
 
-    <!-- ---------------------------------------------------- claim relay -->
-    <div class="modal" id="claim-modal" role="dialog" aria-modal="true" aria-labelledby="claim-title"
+    <!-- ------------------------------------------- item detail + claim relay -->
+    <!-- One dialog, two states: the listing, and the message form revealed
+         inside it. Stacking a second dialog on top of the first would trap
+         focus twice and give the reader two Escape targets. -->
+    <div class="modal" id="item-modal" role="dialog" aria-modal="true" aria-labelledby="detail-name"
         aria-hidden="true">
-        <div class="modal__panel">
-            <div class="modal__head">
-                <h2 id="claim-title">Send a message</h2>
-                <button type="button" class="modal__close" data-close aria-label="Close">
-                    <svg class="icon" aria-hidden="true">
-                        <use href="#i-close" />
-                    </svg>
-                </button>
-            </div>
-
-            <p class="modal__subject">About<strong id="claim-item-name"></strong></p>
-
-            <form id="claim-form" novalidate>
-                <input type="hidden" id="claim-item-id">
-
-                <div class="field" data-field="message">
-                    <label for="claim-message">Describe the item</label>
-                    <textarea id="claim-message" rows="4" required minlength="10" maxlength="1000"
-                        placeholder="Mention something only the owner would know — a scratch, a sticker, what was inside."></textarea>
-                    <span class="hint">This is how they will know it is really yours.</span>
-                    <span class="error-message">Please write at least 10 characters.</span>
-                </div>
-
-                <div class="field" data-field="claimant_contact">
-                    <label for="claim-contact">Your email or phone</label>
-                    <input type="text" id="claim-contact" required maxlength="180" autocomplete="email"
-                        placeholder="How should they reply to you?">
-                    <span class="error-message">Please enter a valid email address or phone number.</span>
-                </div>
-
-                <p class="form-status" id="claim-status" role="status" aria-live="polite"></p>
-                <button type="submit" class="btn btn--primary btn--block" id="claim-submit">Send message</button>
-            </form>
-
-            <p class="modal__footer">
+        <div class="modal__panel modal__panel--wide">
+            <button type="button" class="modal__close" data-close aria-label="Close">
                 <svg class="icon" aria-hidden="true">
-                    <use href="#i-shield" />
+                    <use href="#i-close" />
                 </svg>
-                <span>We never give you their contact details, and we only give them yours. Meet in a public
-                    place.</span>
-            </p>
+            </button>
+
+            <div class="detail">
+                <div class="detail__media" id="detail-media"></div>
+
+                <div class="detail__body">
+                    <span class="tag" id="detail-tag"></span>
+                    <h2 id="detail-name"></h2>
+
+                    <dl class="detail__facts">
+                        <div>
+                            <dt>
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-pin" />
+                                </svg>Where
+                            </dt>
+                            <dd id="detail-location"></dd>
+                        </div>
+                        <div>
+                            <dt>
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-clock" />
+                                </svg>When
+                            </dt>
+                            <dd id="detail-when"></dd>
+                        </div>
+                        <div id="detail-marks-row">
+                            <dt>
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-tag" />
+                                </svg>Distinguishing details
+                            </dt>
+                            <dd id="detail-marks"></dd>
+                        </div>
+                    </dl>
+
+                    <button type="button" class="btn btn--primary btn--block" id="start-claim">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="#i-message" />
+                        </svg>
+                        <span id="start-claim-label">This is mine</span>
+                    </button>
+
+                    <form id="claim-form" novalidate hidden>
+                        <input type="hidden" id="claim-item-id">
+
+                        <div class="field" data-field="message">
+                            <label for="claim-message">Describe the item</label>
+                            <textarea id="claim-message" rows="4" required minlength="10" maxlength="1000"
+                                placeholder="Mention something only the owner would know — a scratch, a sticker, what was inside."></textarea>
+                            <span class="hint">This is how they will know it is really yours.</span>
+                            <span class="error-message">Please write at least 10 characters.</span>
+                        </div>
+
+                        <div class="field" data-field="claimant_contact">
+                            <label for="claim-contact">Your email or phone</label>
+                            <input type="text" id="claim-contact" required maxlength="180" autocomplete="email"
+                                placeholder="How should they reply to you?">
+                            <span class="error-message">Please enter a valid email address or phone number.</span>
+                        </div>
+
+                        <p class="form-status" id="claim-status" role="status" aria-live="polite"></p>
+                        <button type="submit" class="btn btn--primary btn--block" id="claim-submit">Send
+                            message</button>
+                    </form>
+
+                    <p class="modal__footer">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="#i-shield" />
+                        </svg>
+                        <span>We never give you their contact details, and we only give them yours. Meet in a
+                            public place.</span>
+                    </p>
+                </div>
+            </div>
         </div>
     </div>
 
     <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
 
-    <button type="button" class="install-prompt" id="install-prompt">
-        <svg class="icon" aria-hidden="true">
-            <use href="#i-download" />
-        </svg>
-        Install app
-    </button>
-
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
     <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
         integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-    <script defer src="script.js?v=4"></script>
+    <script defer src="script.js?v=5"></script>
 </body>
 
 </html>
