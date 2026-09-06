@@ -27,7 +27,8 @@ module.exports = [
         console: 'readonly', fetch: 'readonly', L: 'readonly', flatpickr: 'readonly',
         setTimeout: 'readonly', setInterval: 'readonly', clearTimeout: 'readonly',
         FormData: 'readonly', Response: 'readonly', caches: 'readonly', self: 'readonly',
-        AudioContext: 'readonly', Blob: 'readonly', URL: 'readonly', localStorage: 'readonly' }
+        Blob: 'readonly', URL: 'readonly', localStorage: 'readonly',
+        requestAnimationFrame: 'readonly', matchMedia: 'readonly' }
     }
   },
   { ignores: ['node_modules/', 'public/**/*.min.js'] }

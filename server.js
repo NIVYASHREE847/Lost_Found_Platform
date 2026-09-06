@@ -23,23 +23,37 @@ app.set('trust proxy', 1);
 
 /* ---------------------------------------------------------------- security */
 
-const CDN = ['https://cdnjs.cloudflare.com', 'https://cdn.jsdelivr.net', 'https://unpkg.com'];
+// Leaflet is the only remaining third-party asset. Font Awesome, flatpickr
+// and Google Fonts were removed in the redesign, so the CSP narrowed with it.
+const LEAFLET_CDN = 'https://unpkg.com';
 
 app.use(
   helmet({
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'unsafe-inline'", ...CDN],
-        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', ...CDN],
-        fontSrc: ["'self'", 'https://fonts.gstatic.com', ...CDN],
-        imgSrc: ["'self'", 'data:', 'blob:', 'https://res.cloudinary.com', 'https://*.tile.openstreetmap.org'],
+        // 'unsafe-inline' covers the pre-paint theme script in index.html,
+        // which must run before first paint to avoid a flash of the wrong
+        // theme and so cannot be deferred to an external file.
+        scriptSrc: ["'self'", "'unsafe-inline'", LEAFLET_CDN],
+        styleSrc: ["'self'", "'unsafe-inline'", LEAFLET_CDN],
+        fontSrc: ["'self'"],
+        imgSrc: [
+          "'self'",
+          'data:',
+          'blob:',
+          'https://res.cloudinary.com',
+          'https://*.tile.openstreetmap.org',
+          LEAFLET_CDN
+        ],
         connectSrc: ["'self'"],
         objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
         frameAncestors: ["'none'"]
       }
     },
-    // Cross-origin isolation would block the CDN assets above.
+    // Cross-origin isolation would block the Leaflet assets above.
     crossOriginEmbedderPolicy: false
   })
 );

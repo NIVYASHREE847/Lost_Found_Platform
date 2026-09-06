@@ -1,274 +1,140 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 
 <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>Privacy Policy — Found Lost</title>
-    <style>
-        :root {
-            --bg: #f8fafc;
-            --card: #ffffff;
-            --muted: #6b7280;
-            --accent: #065f46;
-            --accent-contrast: #ffffff;
-            --maxw: 900px;
-            --radius: 12px;
-        }
-
-        body {
-            margin: 0;
-            font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial;
-            background: linear-gradient(180deg, #f8fafc, #ffffff);
-            color: #0f172a;
-            display: flex;
-            align-items: flex-start;
-            justify-content: center;
-            padding: 36px 20px
-        }
-
-        .container {
-            width: 100%;
-            max-width: var(--maxw);
-            background: var(--card);
-            border-radius: var(--radius);
-            box-shadow: 0 12px 30px rgba(2, 6, 23, 0.06);
-            overflow: hidden;
-            border: 1px solid rgba(2, 6, 23, 0.04)
-        }
-
-        header {
-            padding: 28px 32px;
-            display: flex;
-            gap: 16px;
-            align-items: center;
-            background: linear-gradient(90deg, rgba(6, 95, 70, 0.06), rgba(79, 70, 229, 0.02));
-        }
-
-        .logo {
-            width: 56px;
-            height: 56px;
-            border-radius: 12px;
-            background: linear-gradient(135deg, var(--accent), #4f46e5);
-            color: var(--accent-contrast);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-weight: 700
-        }
-
-        h1 {
-            margin: 0;
-            font-size: 20px
-        }
-
-        p.lead {
-            margin: 4px 0 0;
-            color: var(--muted);
-            font-size: 13px
-        }
-
-        main {
-            padding: 28px 32px;
-            line-height: 1.6
-        }
-
-        h2 {
-            font-size: 16px;
-            margin-top: 18px
-        }
-
-        h3 {
-            font-size: 14px;
-            margin-top: 12px
-        }
-
-        ul {
-            margin: 8px 0 16px 20px
-        }
-
-        li {
-            margin: 6px 0
-        }
-
-        .small {
-            color: var(--muted);
-            font-size: 13px
-        }
-
-        footer {
-            padding: 18px 32px;
-            border-top: 1px solid rgba(2, 6, 23, 0.04);
-            display: flex;
-            justify-content: space-between;
-            align-items: center
-        }
-
-        a.cta {
-            background: var(--accent);
-            color: var(--accent-contrast);
-            padding: 10px 14px;
-            border-radius: 10px;
-            text-decoration: none;
-            font-weight: 600
-        }
-
-        @media (prefers-color-scheme:dark) {
-            body {
-                background: linear-gradient(180deg, #071428, #07172a);
-                color: #e6eef6
-            }
-
-            .container {
-                background: #07172a
-            }
-        }
-
-        @media print {
-
-            header,
-            footer {
-                display: none
-            }
-
-            ;
-
-            .container {
-                border-radius: 0;
-                box-shadow: none
-            }
-        }
-    </style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Privacy Policy — Inocreal</title>
+    <meta name="description" content="What Inocreal collects, why, and what we never do with it.">
+    <meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#12120f" media="(prefers-color-scheme: dark)">
+    <link rel="icon" type="image/png" href="favicon.png">
+    <link rel="stylesheet" href="style.css?v=2">
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('inocreal-theme');
+                if (saved === 'light' || saved === 'dark') {
+                    document.documentElement.setAttribute('data-theme', saved);
+                }
+            } catch (e) { /* private mode */ }
+        })();
+    </script>
 </head>
 
 <body>
-    <div class="container" role="main">
-        <header>
-            <div class="logo">FL</div>
-            <div>
-                <h1>Privacy Policy — Found Lost</h1>
-                <p class="lead">Last updated: <strong id="lastUpdated">DD/MM/YYYY</strong></p>
-            </div>
-        </header>
+    <header class="site-header">
+        <div class="container site-header__inner">
+            <a class="brand" href="./index.html">
+                <img src="logo.png" alt="" width="32" height="32">
+                <span>Inocreal<sup>TM</sup></span>
+            </a>
+        </div>
+    </header>
 
-        <main>
-            <section>
-                <p>Found Lost (“we”, “us”, or “our”) respects your privacy and is committed to protecting it. This
-                    Privacy Policy explains what information we collect, why we collect it, how we use and share it, and
-                    your choices regarding your information when you use the Found Lost website and mobile applications
-                    (the “Service”).</p>
-            </section>
+    <main class="container">
+        <article class="prose">
+            <h1>Privacy Policy</h1>
+            <p class="updated">Last updated: 6 September 2026</p>
 
-            <h2>1. Information We Collect</h2>
-            <h3>1.1 Information You Provide</h3>
+            <p>Inocreal is a public lost-and-found board. This page describes exactly what we collect and what we
+                do with it. It is written to match how the service actually works — if you spot a discrepancy,
+                email us and we will fix the page or the product.</p>
+
+            <p class="callout"><strong>The short version:</strong> we do not have user accounts, we never sell your
+                data, and your phone number and email address are never shown on the site or sent to anyone else's
+                browser.</p>
+
+            <h2>1. What we collect</h2>
+
+            <h3>Information you give us</h3>
             <ul>
-                <li><strong>Account information:</strong> name, email address, phone number, password.</li>
-                <li><strong>Item details:</strong> descriptions, photos, serial numbers, and other information you
-                    submit about lost or found items.</li>
-                <li><strong>User communications:</strong> messages exchanged via the platform, support requests, and
-                    feedback.</li>
+                <li><strong>Item details</strong> — the name, description, photo, date, time and location of the
+                    item you report. All of this is public.</li>
+                <li><strong>Your contact details</strong> — the email address or phone number you enter when
+                    reporting or claiming an item. This is <strong>private</strong>. It is stored so we can pass
+                    messages between you and the other party. It is never included in our public API responses and
+                    never sent to another visitor's browser.</li>
+                <li><strong>Claim messages</strong> — the text you write when claiming an item. We forward it by
+                    email to the person who reported that item, along with your contact details, so they can reply
+                    to you directly.</li>
             </ul>
 
-            <h3>1.2 Information We Collect Automatically</h3>
+            <h3>Information we collect automatically</h3>
             <ul>
-                <li><strong>Device &amp; usage data:</strong> device model, OS, browser, pages viewed, interaction data,
-                    and timestamps.</li>
-                <li><strong>Location data:</strong> approximate location when you enable location services to help
-                    locate items.</li>
-                <li><strong>Log &amp; diagnostic data:</strong> crash reports and performance analytics.</li>
+                <li><strong>A one-way hash of your IP address</strong>, stored against claims only. It is salted
+                    and truncated, which is enough to spot a pattern of abuse but not enough to identify you or
+                    recover the original address.</li>
+                <li><strong>Server logs</strong> from our hosting provider, containing request paths and error
+                    details. These are used for debugging and are not linked to your reports.</li>
+                <li><strong>Approximate location</strong>, but only if you press "Use my location". We never ask
+                    for it on page load, and declining costs you nothing — you can place a pin on the map by hand
+                    instead.</li>
             </ul>
 
-            <h2>2. How We Use Your Information</h2>
+            <p>We do not use analytics, advertising trackers, or third-party cookies. The site stores one item in
+                your browser's local storage: your light or dark theme preference. That never leaves your device.</p>
+
+            <h2>2. How we use it</h2>
             <ul>
-                <li>To provide, operate, and improve the Service.</li>
-                <li>To help locate lost items and match found items with potential owners.</li>
-                <li>To communicate with you (notifications, support, updates).</li>
-                <li>To detect, prevent, and respond to fraud or illegal activity.</li>
-                <li>To analyze usage and improve user experience.</li>
+                <li>To publish the item listings people browse.</li>
+                <li>To email you a confirmation, and a private link that lets you close your own report.</li>
+                <li>To forward a claimant's message to the person who reported the item.</li>
+                <li>To rate-limit and investigate abuse.</li>
             </ul>
 
-            <h2>3. Sharing &amp; Disclosure</h2>
-            <p>We do not sell your personal data. We may share information in the following limited circumstances:</p>
+            <h2>3. What we share</h2>
+            <p>We do not sell your personal data, and we do not share it for advertising.</p>
             <ul>
-                <li><strong>With other Users:</strong> when you post an item or respond to a post, certain item details
-                    and your username/contact info (if you choose) may be visible to others.</li>
-                <li><strong>Service providers:</strong> third-party vendors who perform services on our behalf (e.g.,
-                    hosting, analytics).</li>
-                <li><strong>Legal requirements:</strong> when required by law or to protect rights, safety, or property.
-                </li>
-                <li><strong>Business transfers:</strong> in connection with a merger, acquisition, or sale of assets.
-                </li>
+                <li><strong>With the other party in a claim:</strong> when you claim an item, we give the reporter
+                    your message and your contact details so they can reply. We do not give you theirs. When you
+                    report an item and someone claims it, you receive their details, not the reverse.</li>
+                <li><strong>With our service providers:</strong> Vercel (hosting), TiDB Cloud (database),
+                    Cloudinary (image storage) and Google (email delivery via Gmail). Each processes data only to
+                    run the service.</li>
+                <li><strong>When the law requires it,</strong> or to protect someone's safety.</li>
             </ul>
 
-            <h2>4. Your Choices</h2>
+            <h2>4. What is public</h2>
+            <p>Anything you type into the item name, description, or location fields is visible to everyone,
+                including search engines. Uploaded photos are stored on Cloudinary and served from a public URL.
+                Do not include anything in a listing you would not want a stranger to read — a photo of a lost
+                wallet is useful; a photo of the ID inside it is not.</p>
+
+            <h2>5. Your choices</h2>
             <ul>
-                <li><strong>Account settings:</strong> update or delete your account information in settings.</li>
-                <li><strong>Location:</strong> you can enable or disable location sharing; disabling may reduce some
-                    functionality.</li>
-                <li><strong>Communications:</strong> opt out of non-essential emails or notifications via account
-                    preferences.</li>
+                <li><strong>Close a report:</strong> use the private link in your confirmation email. The item
+                    disappears from the public feed immediately.</li>
+                <li><strong>Delete a report entirely:</strong> email us from the address you used and we will
+                    remove the record and its photo.</li>
+                <li><strong>Location:</strong> optional, and only ever on an explicit press.</li>
             </ul>
 
-            <h2>5. Data Retention</h2>
-            <p>We retain your personal information for as long as necessary to provide the Service, comply with legal
-                obligations, resolve disputes, and enforce our agreements. If you delete your account we will remove or
-                anonymize your personal data within a reasonable timeframe, subject to legal or operational
-                requirements.</p>
-
-            <h2>6. Security</h2>
-            <p>We use reasonable administrative, technical, and physical safeguards to protect personal information.
-                However, no method of transmission or storage is 100% secure — we cannot guarantee absolute security.
-            </p>
+            <h2>6. Retention</h2>
+            <p>Closed reports stay in the database so we can investigate disputes, but leave the public feed at
+                once. Ask us and we will delete yours.</p>
 
             <h2>7. Children</h2>
-            <p>The Service is not directed to children under the age of 13. We do not knowingly collect personal
-                information from children under 13. If you believe we have collected such information, please contact us
-                and we will take steps to delete it.</p>
+            <p>Inocreal is not directed at children under 13, and we do not knowingly collect their data.</p>
 
-            <h2>8. Third-Party Links &amp; Services</h2>
-            <p>The Service may contain links to third-party websites or services. We are not responsible for their
-                privacy practices. Review their privacy policies before sharing information.</p>
+            <h2>8. Contact</h2>
+            <p>Questions, deletion requests, or corrections to this page:
+                <a href="mailto:Inocreal.web@gmail.com">Inocreal.web@gmail.com</a>.</p>
+        </article>
+    </main>
 
-            <h2>9. International Transfers</h2>
-            <p>Information collected may be stored and processed in servers located in India or other countries. By
-                using the Service you consent to transfer of information to countries that may have different data
-                protection laws.</p>
-
-            <h2>10. Updates to This Policy</h2>
-            <p>We may update this Privacy Policy from time to time. We will post the updated policy with a new "Last
-                updated" date. Continued use after changes indicates acceptance.</p>
-
-            <h2>11. Contact Us</h2>
-            <p class="small">If you have questions, concerns, or requests regarding your personal data, please contact
-                us at: <br>
-                Email: <a href="mailto:privacy@foundlost.com">inocreal.web@gmail.com</a><br>
-                Address: Chennai,Tamil Nadu,India</p>
-
-            <section
-                style="margin-top:18px; padding:12px; background:linear-gradient(180deg, rgba(6,95,70,0.04), transparent); border-radius:10px;">
-                <strong>Need a different format?</strong>
-                <p class="small" style="margin:6px 0 0">I can export this as PDF, DOCX, or produce a shorter plain-text
-                    summary for your app or play store listing.</p>
-            </section>
-
-        </main>
-
-        <footer>
-            <div class="small">Found Lost — Privacy Policy</div>
-            <div style="display:flex; gap:8px; align-items:center"><a class="cta"
-                    href="mailto:inocreal.web@gmail.com ">Contact Privacy</a> <small class="small">Last updated: <strong
-                        id="footerDate">25/11/2025</strong></small></div>
-        </footer>
-    </div>
+    <footer class="site-footer">
+        <div class="container site-footer__inner">
+            <p>&copy; <span id="year">2026</span> Inocreal<sup>TM</sup>. All rights reserved.</p>
+            <nav aria-label="Footer">
+                <a href="./index.html">Home</a>
+                <a href="./TandC.html">Terms of Service</a>
+            </nav>
+        </div>
+    </footer>
 
     <script>
-        (function () {
-            const pad = (n) => n < 10 ? ('0' + n) : n;
-            const d = new Date();
-            const dateStr = pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear();
-            document.getElementById('lastUpdated').textContent = dateStr;
-            document.getElementById('footerDate').textContent = dateStr;
-        })();
+        document.getElementById('year').textContent = new Date().getFullYear();
     </script>
 </body>
 

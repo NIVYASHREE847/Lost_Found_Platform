@@ -4,249 +4,365 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="author" content="Nivyashree alias Ivin's Inocreal">
-    <meta name="theme-color" content="#0f172a">
-    <meta name="description" content="Inocreal is a free lost and found board. Report an item you found, or claim one that is yours - your contact details stay private.">
-    <title>Lost & Found - Inocreal</title>
-
-    <link rel="stylesheet" href="style.css">
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr/dist/themes/dark.css">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+    <title>Inocreal — Lost &amp; Found</title>
+    <meta name="description"
+        content="Report something you lost or found. Anyone who recognises it sends you a message — your phone number and email stay private.">
+    <meta name="author" content="Inocreal">
+    <meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#12120f" media="(prefers-color-scheme: dark)">
 
     <link rel="icon" type="image/png" href="favicon.png">
-    <link rel="manifest" href="manifest.json?v=5">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
+    <link rel="manifest" href="manifest.json?v=6">
 
-    <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <link rel="preload" href="fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="style.css?v=2">
 
     <script>
-        if ('serviceWorker' in navigator) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js')
-                    .then((reg) => console.log('Service Worker registered!', reg))
-                    .catch((err) => console.log('Service Worker registration failed.', err));
-            });
-        }
+        // Applied before first paint so the correct theme is painted once,
+        // with no flash of the wrong one. Kept inline and tiny for that reason.
+        (function () {
+            try {
+                var saved = localStorage.getItem('inocreal-theme');
+                if (saved === 'light' || saved === 'dark') {
+                    document.documentElement.setAttribute('data-theme', saved);
+                }
+            } catch (e) { /* private mode: fall through to the system theme */ }
+        })();
     </script>
 </head>
 
 <body>
-    <div id="physics-container">
-        <!-- Floating Elements (Daily Objects) -->
-        <div class="floater" data-speed="2"><i class="fas fa-umbrella"></i></div>
-        <div class="floater" data-speed="3"><i class="fas fa-glasses"></i></div>
-        <div class="floater" data-speed="1.5"><i class="fas fa-wallet"></i></div>
-        <div class="floater" data-speed="2.5"><i class="fas fa-mobile-alt"></i></div>
-        <div class="floater" data-speed="1"><i class="fas fa-key"></i></div>
-        <div class="floater" data-speed="3.5"><i class="fas fa-headphones"></i></div>
-    </div>
+    <a class="skip-link" href="#main">Skip to content</a>
 
-    <nav>
-        <div class="logo"><img src="logo.png" alt="" width="40" height="40" class="nav-logo">Inocreal&nbsp;<span
-                class="brand-presents"> presents</span></div>
-        <div class="nav-links">
-            <a href="#report">Report</a>
-            <a href="#search">Search</a>
+    <!-- Icon sprite. Replaces a ~70 KB Font Awesome stylesheet that was loaded
+         from a CDN to draw sixteen glyphs. -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+        <defs>
+            <symbol id="i-pin" viewBox="0 0 24 24">
+                <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z" />
+                <circle cx="12" cy="10" r="3" />
+            </symbol>
+            <symbol id="i-clock" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7v5l3 2" />
+            </symbol>
+            <symbol id="i-search" viewBox="0 0 24 24">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+            </symbol>
+            <symbol id="i-camera" viewBox="0 0 24 24">
+                <path d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                <circle cx="12" cy="12.5" r="3.5" />
+            </symbol>
+            <symbol id="i-map" viewBox="0 0 24 24">
+                <path d="m9 4 6 2 5-2v14l-5 2-6-2-5 2V6Z" />
+                <path d="M9 4v14M15 6v14" />
+            </symbol>
+            <symbol id="i-grid" viewBox="0 0 24 24">
+                <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                <rect x="14" y="3" width="7" height="7" rx="1.5" />
+                <rect x="3" y="14" width="7" height="7" rx="1.5" />
+                <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            </symbol>
+            <symbol id="i-close" viewBox="0 0 24 24">
+                <path d="m6 6 12 12M18 6 6 18" />
+            </symbol>
+            <symbol id="i-message" viewBox="0 0 24 24">
+                <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12Z" />
+            </symbol>
+            <symbol id="i-shield" viewBox="0 0 24 24">
+                <path d="M12 3 5 6v6c0 4.4 3 8.2 7 9 4-.8 7-4.6 7-9V6Z" />
+                <path d="m9.5 12 1.8 1.8 3.4-3.6" />
+            </symbol>
+            <symbol id="i-check" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9" />
+                <path d="m8.5 12 2.4 2.4 4.6-4.8" />
+            </symbol>
+            <symbol id="i-alert" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 7.5v5M12 16h.01" />
+            </symbol>
+            <symbol id="i-inbox" viewBox="0 0 24 24">
+                <path d="M3 13h5l1.5 3h5L16 13h5" />
+                <path d="M5.5 5h13l2.5 8v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5Z" />
+            </symbol>
+            <symbol id="i-download" viewBox="0 0 24 24">
+                <path d="M12 4v11m0 0 4-4m-4 4-4-4" />
+                <path d="M5 19h14" />
+            </symbol>
+            <symbol id="i-sun" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="4" />
+                <path
+                    d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+            </symbol>
+            <symbol id="i-moon" viewBox="0 0 24 24">
+                <path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5Z" />
+            </symbol>
+            <symbol id="i-locate" viewBox="0 0 24 24">
+                <circle cx="12" cy="12" r="7" />
+                <circle cx="12" cy="12" r="2.5" />
+                <path d="M12 2v2m0 16v2M2 12h2m16 0h2" />
+            </symbol>
+        </defs>
+    </svg>
+
+    <header class="site-header">
+        <div class="container site-header__inner">
+            <a class="brand" href="#main">
+                <img src="logo.png" alt="" width="32" height="32">
+                <span>Inocreal<sup>TM</sup></span>
+            </a>
+
+            <nav class="site-nav" aria-label="Primary">
+                <a href="#report">Report an item</a>
+                <a href="#feed">Browse</a>
+            </nav>
+
+            <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch theme">
+                <svg class="icon icon-sun" aria-hidden="true">
+                    <use href="#i-sun" />
+                </svg>
+                <svg class="icon icon-moon" aria-hidden="true">
+                    <use href="#i-moon" />
+                </svg>
+            </button>
         </div>
-    </nav>
+    </header>
 
-    <main>
-        <section id="landing">
-            <div class="hero-content">
-                <h1>Lost Something? <br> Let's float it back to you.</h1>
-                <p>The anti-gravity platform for lost and found items.</p>
-                <div class="cta-buttons">
-                    <a href="#report" class="btn primary">I Lost/Found Something</a>
-                    <a href="#search" class="btn secondary">Browse Items</a>
+    <main id="main">
+        <section class="hero">
+            <div class="hero__pattern" aria-hidden="true"></div>
+            <div class="container hero__inner">
+                <p class="eyebrow">Free · No account needed</p>
+                <h1>Lost something? Someone may already have <em>found</em> it.</h1>
+                <p class="hero__lead">Post what you lost or found. Anyone who recognises it sends you a message
+                    through us — your phone number and email are never shown on this site.</p>
+                <div class="hero__actions">
+                    <a class="btn btn--primary" href="#report">Report an item</a>
+                    <a class="btn btn--secondary" href="#feed">Browse recent items</a>
                 </div>
             </div>
         </section>
 
-        <section id="report">
-            <h2>Report an Item</h2>
-            <form id="report-form" novalidate>
-                <div class="form-group">
-                    <label for="type">I have...</label>
-                    <select id="type" name="type" required>
-                        <option value="LOST" style="padding: 10px;">Lost an item</option>
-                        <option value="FOUND" style="padding: 10px;">Found an item</option>
-                    </select>
-                    <span class="error-message">This field is required</span>
+        <!-- ------------------------------------------------------- report -->
+        <section class="section section--alt" id="report">
+            <div class="container">
+                <div class="section__head">
+                    <h2>Report an item</h2>
+                    <p>Three short questions. It takes about a minute.</p>
                 </div>
 
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="item_name">Item Name</label>
-                        <input type="text" id="item_name" name="item_name" required placeholder="e.g. Blue Umbrella">
-                        <span class="error-message">Please enter the item name</span>
-                    </div>
-                </div>
+                <form class="form-card" id="report-form" novalidate>
+                    <fieldset class="fieldset">
+                        <legend class="fieldset__legend"><span class="step">1</span> What is it?</legend>
 
-                <div class="form-group">
-                    <label for="location">Location</label>
-                    <input type="text" id="location" name="location" placeholder="e.g. Central Park" required>
-                    <div id="map-picker"
-                        style="height: 200px; width: 100%; margin-top: 10px; border-radius: 10px; z-index: 1;"></div>
-                    <input type="hidden" id="latitude" name="latitude">
-                    <input type="hidden" id="longitude" name="longitude">
-                    <div class="map-hint-row">
-                        <small class="field-hint">Click on the map to pinpoint the location.</small>
-                        <button type="button" id="use-my-location" class="btn ghost btn-small">Use my location</button>
-                    </div>
-                    <span class="error-message">Please enter the location</span>
-                </div>
-
-                <div class="form-row">
-                    <div class="form-group">
-                        <label for="date_found_lost">Date</label>
-                        <input type="date" id="date_found_lost" name="date_found_lost" required
-                            placeholder="Select Date">
-                        <span class="error-message">Please select a date</span>
-                    </div>
-                    <div class="form-group" style="position: relative;">
-                        <label for="time-display">Time</label>
-                        <input type="text" id="time-display" placeholder="Select Time" readonly>
-                        <input type="hidden" id="time_found_lost" name="time_found_lost" required>
-                        <span class="error-message">Please select a time</span>
-                        <div class="time-picker-container">
-                            <div class="time-picker-overlay"></div>
-                            <div class="time-scroll-column" id="hour-scroll">
-                                <!-- JS will populate -->
-                            </div>
-                            <div class="time-separator">:</div>
-                            <div class="time-scroll-column" id="minute-scroll">
-                                <!-- JS will populate -->
+                        <div class="field">
+                            <span class="field-label" id="type-label">I have…</span>
+                            <div class="segmented" role="radiogroup" aria-labelledby="type-label">
+                                <input type="radio" name="type" id="type-lost" value="LOST" checked>
+                                <label for="type-lost">Lost an item</label>
+                                <input type="radio" name="type" id="type-found" value="FOUND">
+                                <label for="type-found">Found an item</label>
                             </div>
                         </div>
-                    </div>
-                </div>
 
-                <div class="form-group">
-                    <label for="contact_info">Contact Info</label>
-                    <input type="text" id="contact_info" name="contact_info" required
-                        placeholder="Email or Phone" autocomplete="email" aria-describedby="contact-hint">
-                    <small id="contact-hint" class="field-hint">Kept private. Never shown on the site - we pass
-                        messages to you by email instead.</small>
-                    <span class="error-message">Please enter a valid email address or phone number</span>
-                </div>
-
-                <div class="form-group">
-                    <label for="unique_identifiers">Unique Identifiers</label>
-                    <textarea id="unique_identifiers" name="unique_identifiers" rows="3"
-                        placeholder="Scratches, stickers, serial numbers..."></textarea>
-                </div>
-
-                <div class="form-group">
-                    <label for="image">Upload Image (Required)</label>
-                    <div class="file-upload-wrapper">
-                        <input type="file" id="image" name="image" accept="image/jpeg,image/png,image/webp"
-                            capture="environment" required aria-describedby="image-hint">
-                        <div class="file-upload-content">
-                            <i class="fas fa-camera"></i>
-                            <span id="file-name">Tap to Capture or Upload Image</span>
+                        <div class="field" data-field="item_name">
+                            <label for="item_name">Item name</label>
+                            <input type="text" id="item_name" name="item_name" required maxlength="120"
+                                placeholder="Blue umbrella" autocomplete="off">
+                            <span class="error-message">Please give the item a short name.</span>
                         </div>
-                    </div>
-                    <small id="image-hint" class="field-hint">JPEG, PNG or WebP, up to 4&nbsp;MB.</small>
-                    <span class="error-message">Please upload an image</span>
-                </div>
 
-                <button type="submit" class="btn primary full-width">Submit Report</button>
-            </form>
+                        <div class="field" data-field="unique_identifiers">
+                            <label for="unique_identifiers">Distinguishing details (optional)</label>
+                            <textarea id="unique_identifiers" name="unique_identifiers" rows="3" maxlength="1000"
+                                placeholder="Scratches, stickers, what was inside, a serial number…"></textarea>
+                            <span class="hint">Details only the real owner would know help you tell a genuine claim
+                                from a chancer.</span>
+                        </div>
+
+                        <div class="field" data-field="image">
+                            <label for="image">Photo</label>
+                            <div class="file-drop" id="file-drop">
+                                <input type="file" id="image" name="image" accept="image/jpeg,image/png,image/webp"
+                                    capture="environment" required aria-describedby="image-hint">
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-camera" />
+                                </svg>
+                                <img class="file-drop__preview" id="file-preview" alt="" width="200" height="150">
+                                <span class="file-drop__label" id="file-name">Tap to take or choose a photo</span>
+                                <span class="file-drop__meta" id="image-hint">JPEG, PNG or WebP · up to 4&nbsp;MB</span>
+                            </div>
+                            <span class="error-message">A photo is required — it is how people recognise the
+                                item.</span>
+                        </div>
+                    </fieldset>
+
+                    <fieldset class="fieldset">
+                        <legend class="fieldset__legend"><span class="step">2</span> Where and when?</legend>
+
+                        <div class="field" data-field="location">
+                            <label for="location">Location</label>
+                            <input type="text" id="location" name="location" required maxlength="180"
+                                placeholder="Central Park, near the boathouse" autocomplete="off">
+                            <div class="map-picker" id="map-picker"></div>
+                            <input type="hidden" id="latitude" name="latitude">
+                            <input type="hidden" id="longitude" name="longitude">
+                            <div class="map-actions">
+                                <span class="hint">Tap the map to drop a pin.</span>
+                                <button type="button" class="btn btn--ghost btn--sm" id="use-my-location">
+                                    <svg class="icon" aria-hidden="true">
+                                        <use href="#i-locate" />
+                                    </svg>
+                                    Use my location
+                                </button>
+                            </div>
+                            <span class="error-message">Please say roughly where it was.</span>
+                        </div>
+
+                        <div class="field-row">
+                            <div class="field" data-field="date_found_lost">
+                                <label for="date_found_lost">Date</label>
+                                <input type="date" id="date_found_lost" name="date_found_lost" required>
+                                <span class="error-message">Please pick a date that is not in the future.</span>
+                            </div>
+                            <div class="field" data-field="time_found_lost">
+                                <label for="time_found_lost">Approximate time</label>
+                                <input type="time" id="time_found_lost" name="time_found_lost" required>
+                                <span class="error-message">Please pick a time.</span>
+                            </div>
+                        </div>
+                    </fieldset>
+
+                    <fieldset class="fieldset">
+                        <legend class="fieldset__legend"><span class="step">3</span> How do we reach you?</legend>
+
+                        <div class="field" data-field="contact_info">
+                            <label for="contact_info">Your email or phone</label>
+                            <input type="text" id="contact_info" name="contact_info" required maxlength="180"
+                                placeholder="you@example.com" autocomplete="email" aria-describedby="contact-privacy">
+                            <span class="error-message">Please enter a valid email address or phone number.</span>
+                            <p class="hint hint--privacy" id="contact-privacy">
+                                <svg class="icon" aria-hidden="true">
+                                    <use href="#i-shield" />
+                                </svg>
+                                <span>This is never shown on the site and never sent to your browser. When someone
+                                    claims your item we email their message to you, and you decide whether to
+                                    reply.</span>
+                            </p>
+                        </div>
+                    </fieldset>
+
+                    <p class="form-status" id="report-status" role="status" aria-live="polite"></p>
+                    <button type="submit" class="btn btn--primary btn--block" id="report-submit">Post this item</button>
+                </form>
+            </div>
         </section>
 
-        <section id="search">
-            <h2>Recent Items</h2>
+        <!-- --------------------------------------------------------- feed -->
+        <section class="section" id="feed">
+            <div class="container">
+                <div class="section__head">
+                    <h2>Recent items</h2>
+                    <p>Recognise something? Send a message and we will pass it on.</p>
+                </div>
 
-            <div style="text-align: center; margin-bottom: 1rem;">
-                <button id="toggle-map-view" class="btn secondary" style="font-size: 0.9rem;">
-                    <i class="fas fa-map-marked-alt"></i> Toggle Map View
-                </button>
-            </div>
-
-            <div class="search-container">
-                <i class="fas fa-search search-icon"></i>
-                <input type="text" id="item-search" placeholder="Search for items, locations, or details...">
-            </div>
-
-            <!-- Items Grid -->
-            <div id="items-grid" class="items-grid">
-                <!-- Items will be populated by JavaScript -->
-            </div>
-
-            <!-- Items Map (hidden by default) -->
-            <div id="items-map"
-                style="display: none; height: 500px; width: 100%; margin-top: 20px; border-radius: 10px;"></div>
-
-            <!-- Notification Area -->
-            <div id="notification-area"></div>
-
-            <!-- Contact Modal -->
-            <div id="claim-modal" class="modal-overlay" role="dialog" aria-modal="true"
-                aria-labelledby="claim-modal-title" aria-hidden="true">
-                <div class="modal-content">
-                    <button type="button" class="modal-close" aria-label="Close">
-                        <i class="fas fa-times" aria-hidden="true"></i>
+                <div class="feed-toolbar">
+                    <div class="search">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="#i-search" />
+                        </svg>
+                        <label class="visually-hidden" for="item-search">Search items</label>
+                        <input type="text" id="item-search" placeholder="Search items, places, details…"
+                            autocomplete="off">
+                    </div>
+                    <button type="button" class="btn btn--secondary" id="toggle-view" aria-pressed="false">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="#i-map" />
+                        </svg>
+                        <span id="toggle-view-label">Map view</span>
                     </button>
-                    <div class="modal-header">
-                        <i class="fas fa-comment-dots" aria-hidden="true"></i>
-                        <h3 id="claim-modal-title">Send a message</h3>
-                    </div>
-                    <div class="modal-body">
-                        <p>About: <strong id="claim-item-name"></strong></p>
-                        <p class="modal-note">We pass your message to whoever reported this item. Their contact
-                            details are never shared with you, and yours are only shared with them.</p>
-                        <form id="claim-form" novalidate>
-                            <input type="hidden" id="claim-item-id">
-                            <div class="form-group">
-                                <label for="claim-message">Describe the item</label>
-                                <textarea id="claim-message" rows="4" required minlength="10" maxlength="1000"
-                                    aria-describedby="claim-message-hint"
-                                    placeholder="Mention something only the owner would know."></textarea>
-                                <small id="claim-message-hint" class="field-hint">This is how they will know it is
-                                    really yours.</small>
-                            </div>
-                            <div class="form-group">
-                                <label for="claim-contact">Your email or phone</label>
-                                <input type="text" id="claim-contact" required maxlength="180" autocomplete="email"
-                                    placeholder="How should they reply to you?">
-                            </div>
-                            <p id="claim-status" class="claim-status" role="status" aria-live="polite"></p>
-                            <button type="submit" id="claim-submit" class="btn primary full-width">Send message</button>
-                        </form>
-                    </div>
-                    <div class="modal-footer">
-                        <p>Please be safe when meeting strangers. Choose a public place.</p>
-                    </div>
                 </div>
-            </div>
+
+                <div class="items-grid" id="items-grid" aria-live="polite" aria-busy="true"></div>
+                <div class="items-map" id="items-map" hidden></div>
             </div>
         </section>
     </main>
 
-    <script src="script.js?v=3"></script>
-
-    <footer>
-        <div class="footer-content">
-            <p>&copy;
-                <script>document.write(new Date().getFullYear())</script> <span class="owner-brand">Inocreal<sup
-                        style="font-size: 10px;">TM</sup></span>. All rights
-                reserved.
-            </p>
-            <p class="footer-contact">For queries contact mail: <a
-                    href="mailto:Inocreal.web@gmail.com">Inocreal.web@gmail.com</a></p>
-            <div class="footer-links">
-                <a href="./PandP.html" target="_blank" rel="noopener noreferrer" aria-label="Privacy Policy">Privacy
-                    Policy</a>
-                <a href="./TandC.html" target="_blank" rel="noopener noreferrer" aria-label="Terms of Service">Terms of
-                    Service</a>
-            </div>
+    <footer class="site-footer">
+        <div class="container site-footer__inner">
+            <p>&copy; <span id="year">2026</span> Inocreal<sup>TM</sup>. All rights reserved.</p>
+            <nav aria-label="Footer">
+                <a href="mailto:Inocreal.web@gmail.com">Inocreal.web@gmail.com</a>
+                <a href="./PandP.html">Privacy Policy</a>
+                <a href="./TandC.html">Terms of Service</a>
+            </nav>
         </div>
     </footer>
+
+    <!-- ---------------------------------------------------- claim relay -->
+    <div class="modal" id="claim-modal" role="dialog" aria-modal="true" aria-labelledby="claim-title"
+        aria-hidden="true">
+        <div class="modal__panel">
+            <div class="modal__head">
+                <h2 id="claim-title">Send a message</h2>
+                <button type="button" class="modal__close" data-close aria-label="Close">
+                    <svg class="icon" aria-hidden="true">
+                        <use href="#i-close" />
+                    </svg>
+                </button>
+            </div>
+
+            <p class="modal__subject">About<strong id="claim-item-name"></strong></p>
+
+            <form id="claim-form" novalidate>
+                <input type="hidden" id="claim-item-id">
+
+                <div class="field" data-field="message">
+                    <label for="claim-message">Describe the item</label>
+                    <textarea id="claim-message" rows="4" required minlength="10" maxlength="1000"
+                        placeholder="Mention something only the owner would know — a scratch, a sticker, what was inside."></textarea>
+                    <span class="hint">This is how they will know it is really yours.</span>
+                    <span class="error-message">Please write at least 10 characters.</span>
+                </div>
+
+                <div class="field" data-field="claimant_contact">
+                    <label for="claim-contact">Your email or phone</label>
+                    <input type="text" id="claim-contact" required maxlength="180" autocomplete="email"
+                        placeholder="How should they reply to you?">
+                    <span class="error-message">Please enter a valid email address or phone number.</span>
+                </div>
+
+                <p class="form-status" id="claim-status" role="status" aria-live="polite"></p>
+                <button type="submit" class="btn btn--primary btn--block" id="claim-submit">Send message</button>
+            </form>
+
+            <p class="modal__footer">
+                <svg class="icon" aria-hidden="true">
+                    <use href="#i-shield" />
+                </svg>
+                <span>We never give you their contact details, and we only give them yours. Meet in a public
+                    place.</span>
+            </p>
+        </div>
+    </div>
+
+    <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
+
+    <button type="button" class="install-prompt" id="install-prompt">
+        <svg class="icon" aria-hidden="true">
+            <use href="#i-download" />
+        </svg>
+        Install app
+    </button>
+
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+    <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <script defer src="script.js?v=4"></script>
 </body>
 
 </html>
