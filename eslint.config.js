@@ -29,7 +29,7 @@ module.exports = [
         FormData: 'readonly', Response: 'readonly', caches: 'readonly', self: 'readonly',
         Blob: 'readonly', URL: 'readonly', localStorage: 'readonly',
         requestAnimationFrame: 'readonly', matchMedia: 'readonly',
-        history: 'readonly', location: 'readonly' }
+        history: 'readonly', location: 'readonly', IntersectionObserver: 'readonly' }
     }
   },
   { ignores: ['node_modules/', 'public/**/*.min.js'] }

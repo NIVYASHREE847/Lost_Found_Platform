@@ -21,6 +21,34 @@
     return el;
   };
 
+  const prefersReducedMotion = () =>
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /**
+   * Reveal-on-scroll. The .reveal class is applied here rather than in the
+   * markup so that with JavaScript disabled, or without IntersectionObserver,
+   * the content is simply visible instead of stuck at opacity 0.
+   */
+  const revealObserver =
+    'IntersectionObserver' in window && !prefersReducedMotion()
+      ? new IntersectionObserver(
+          (entries, obs) => {
+            entries.forEach((entry) => {
+              if (!entry.isIntersecting) return;
+              entry.target.classList.add('is-visible');
+              obs.unobserve(entry.target); // one-shot: never animate on the way back up
+            });
+          },
+          { rootMargin: '0px 0px -8% 0px', threshold: 0.05 }
+        )
+      : null;
+
+  function reveal(el) {
+    if (!revealObserver || !el) return;
+    el.classList.add('reveal');
+    revealObserver.observe(el);
+  }
+
   /* ------------------------------------------------------------- 1. theme */
 
   const themeToggle = $('theme-toggle');
@@ -29,9 +57,25 @@
   const systemPrefersDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
   const activeTheme = () => root.getAttribute('data-theme') || (systemPrefersDark() ? 'dark' : 'light');
 
+  let themeTransitionTimer;
+
   themeToggle.addEventListener('click', () => {
     const next = activeTheme() === 'dark' ? 'light' : 'dark';
+
+    // Colour transitions are enabled only for the duration of the swap. Left
+    // on permanently they would fade in the first paint and interfere with
+    // every hover state afterwards.
+    if (!prefersReducedMotion()) {
+      root.classList.add('theme-transition');
+      clearTimeout(themeTransitionTimer);
+      themeTransitionTimer = setTimeout(() => root.classList.remove('theme-transition'), 360);
+    }
+
     root.setAttribute('data-theme', next);
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', next === 'dark' ? '#12120f' : '#f7f6f3');
+
     try {
       localStorage.setItem('inocreal-theme', next);
     } catch {
@@ -259,8 +303,13 @@
     }
 
     const frag = document.createDocumentFragment();
-    items.forEach((item) => frag.appendChild(itemCard(item)));
+    const cards = items.map((item) => {
+      const card = itemCard(item);
+      frag.appendChild(card);
+      return card;
+    });
     itemsGrid.appendChild(frag);
+    cards.forEach(reveal);
   }
 
   function applyFilter() {
@@ -794,4 +843,8 @@
 
   initPicker();
   fetchItems();
+
+  document
+    .querySelectorAll('.step-card, #feed .section__head, #report .section__head, .form-card')
+    .forEach(reveal);
 })();

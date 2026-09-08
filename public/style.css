@@ -467,7 +467,12 @@ textarea {
   overflow: hidden;
 }
 
-.hero__inner {
+/* Do NOT cap the width here. This element also carries .container, which
+   sets margin-inline:auto with a 72rem cap; narrowing it again re-centres
+   the whole block, so the hero sat 192px inboard of the header, the cards,
+   the form and the footer. Constrain the children instead, and the hero's
+   left edge lines up with every other section. */
+.hero__inner > * {
   max-width: 48rem;
 }
 
@@ -1661,10 +1666,28 @@ select {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
   }
 
-  .item-card:hover {
+  .item-card:hover,
+  .step-card:hover {
     transform: none;
+  }
+
+  .item-card__button:hover .item-card__media img {
+    scale: 1;
+  }
+
+  .theme-toggle:hover .icon {
+    rotate: 0deg;
+    scale: 1;
+  }
+
+  /* Revealed content must never be left invisible when the observer's
+     transition is suppressed. */
+  .reveal {
+    opacity: 1;
+    translate: none;
   }
 }
 
@@ -1845,4 +1868,162 @@ select {
   .install-btn:not([hidden]) {
     display: inline-flex;
   }
+}
+
+
+/* ========================================================================
+   18. Motion
+   Entrances are opt-in per element via .reveal, driven by an
+   IntersectionObserver so nothing animates until it is actually on screen.
+   Every rule here is switched off wholesale by the reduced-motion block at
+   the end of this file.
+   ======================================================================== */
+
+/* Hero copy arrives on load, staggered top to bottom. No observer needed —
+   it is above the fold by definition. */
+/* Hero copy slides in on load, staggered top to bottom.
+
+   Translate only, never opacity. Everything here is above the fold, so
+   whichever element happens to be the Largest Contentful Paint (Lighthouse
+   measures a 412px viewport, where it is the lead paragraph, not the
+   heading) would not count as painted while it faded, and LCP would absorb
+   the full animation delay plus duration. A translated element is painted.
+   Fading is reserved for the decorative pattern, which can never be LCP. */
+@media (prefers-reduced-motion: no-preference) {
+  .hero__inner > * {
+    animation: slide 620ms var(--ease-out) backwards;
+  }
+
+  .hero__inner > *:nth-child(2) { animation-delay: 50ms; }
+  .hero__inner > *:nth-child(3) { animation-delay: 100ms; }
+  .hero__inner > *:nth-child(4) { animation-delay: 150ms; }
+  .hero__inner > *:nth-child(5) { animation-delay: 200ms; }
+
+  .hero__pattern {
+    animation: fade 1200ms var(--ease-out) backwards;
+    animation-delay: 200ms;
+  }
+}
+
+@keyframes slide {
+  from {
+    translate: 0 14px;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    translate: 0 14px;
+  }
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Scroll reveal. The .reveal class is added by script.js only when an
+   observer is available, so with JS off the content is simply visible. */
+.reveal {
+  opacity: 0;
+  translate: 0 18px;
+  transition: opacity 600ms var(--ease-out), translate 600ms var(--ease-out);
+}
+
+.reveal.is-visible {
+  opacity: 1;
+  translate: 0 0;
+}
+
+/* Grid children stagger by position rather than by index, so a filtered
+   list re-staggers correctly without re-numbering anything. */
+.items-grid .reveal:nth-child(3n + 2),
+.steps .reveal:nth-child(3n + 2) {
+  transition-delay: 70ms;
+}
+
+.items-grid .reveal:nth-child(3n + 3),
+.steps .reveal:nth-child(3n + 3) {
+  transition-delay: 140ms;
+}
+
+/* Theme swap. Colour transitions are enabled only while the class is on the
+   root — a permanent transition would make the very first paint fade in,
+   and would fight every hover state for the life of the page. */
+:root.theme-transition,
+:root.theme-transition *,
+:root.theme-transition *::before,
+:root.theme-transition *::after {
+  transition: background-color 320ms var(--ease-out), border-color 320ms var(--ease-out),
+    color 320ms var(--ease-out), fill 320ms var(--ease-out) !important;
+  transition-delay: 0ms !important;
+}
+
+.theme-toggle .icon {
+  transition: rotate var(--duration-base) var(--ease-spring),
+    scale var(--duration-base) var(--ease-spring);
+}
+
+.theme-toggle:hover .icon {
+  rotate: 25deg;
+  scale: 1.08;
+}
+
+/* Card polish: the photo lifts slightly under the hover that already raises
+   the card, so the two read as one movement. */
+.item-card__media {
+  overflow: hidden;
+}
+
+.item-card__media img {
+  transition: scale 500ms var(--ease-out);
+}
+
+.item-card__button:hover .item-card__media img,
+.item-card__button:focus-visible .item-card__media img {
+  scale: 1.04;
+}
+
+.item-card__title {
+  transition: color var(--duration-fast);
+}
+
+.item-card__button:hover .item-card__title {
+  color: var(--accent);
+}
+
+.chip,
+.btn,
+.item-card,
+.step-card {
+  will-change: auto;
+}
+
+.step-card {
+  transition: transform var(--duration-base) var(--ease-out),
+    border-color var(--duration-base), box-shadow var(--duration-base);
+}
+
+.step-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Toolbar controls settle rather than snap. */
+.chip {
+  transition: background var(--duration-fast) var(--ease-out),
+    color var(--duration-fast), border-color var(--duration-fast),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.chip:active {
+  transform: scale(0.96);
+}
+
+.skip-link,
+.hero__alt a {
+  transition: color var(--duration-fast);
 }
