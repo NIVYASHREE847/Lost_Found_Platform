@@ -10,7 +10,7 @@
  *   static assets-> stale-while-revalidate (fast, self-healing)
  *   /api/*       -> never cached; a stale lost-and-found feed is worse than none
  */
-const VERSION = 'v12';
+const VERSION = 'v13';
 const SHELL_CACHE = `inocreal-shell-${VERSION}`;
 const ASSET_CACHE = `inocreal-assets-${VERSION}`;
 
@@ -21,6 +21,7 @@ const SHELL_ASSETS = [
   '/TandC.html',
   '/style.css',
   '/script.js',
+  '/map.js',
   '/logo.png',
   '/favicon.png',
   '/fonts/outfit-latin.woff2',

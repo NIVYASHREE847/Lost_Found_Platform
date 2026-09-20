@@ -10,7 +10,8 @@ details are never published.
 - TiDB Serverless (MySQL wire protocol) via `mysql2`
 - Cloudinary for image storage, Multer for upload handling
 - Nodemailer for the claim relay
-- Vanilla JS + Leaflet frontend, installable as a PWA
+- Vanilla JS frontend, installable as a PWA
+- Google Maps where a key is configured, self-hosted Leaflet/OpenStreetMap otherwise
 - Deployed on Vercel
 
 ---
@@ -41,6 +42,7 @@ there are no user accounts.
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/health` | Liveness plus database reachability |
+| `GET` | `/api/config` | Which map provider the page should use, and the browser key if there is one |
 | `GET` | `/api/items` | Open items. Excludes `contact_info` and `resolve_token` |
 | `POST` | `/api/items` | Report an item. `multipart/form-data` with an `image` field |
 | `POST` | `/api/items/:id/claim` | Send a message to the reporter. JSON |
@@ -76,6 +78,8 @@ placeholder values.
 | `DB_NAME` | yes | e.g. `lost_found_db` |
 | `DB_SSL` | no | TLS is **on by default** for any non-local host. Set `false` only for a local container |
 | `DB_POOL_SIZE` | no | Default `2`. See [Serverless notes](#serverless-notes) before raising it |
+| `GOOGLE_MAPS_API_KEY` | no | Browser key. Unset means the map falls back to OpenStreetMap |
+| `GOOGLE_MAPS_MAP_ID` | no | Cloud-styled map ID. Unset is fine — the dark palette lives in `public/map.js` |
 | `CLOUDINARY_CLOUD_NAME` | yes | |
 | `CLOUDINARY_API_KEY` | yes | |
 | `CLOUDINARY_API_SECRET` | yes | |
@@ -89,6 +93,42 @@ placeholder values.
 
 If `EMAIL_USER`/`EMAIL_PASS` are absent the app still runs — it logs a warning
 and skips sending, and API responses report `confirmation_email_sent: false`.
+
+### Maps
+
+The map is provider-agnostic. `public/map.js` asks `/api/config` which provider
+to use and loads only that one:
+
+| `GOOGLE_MAPS_API_KEY` | Provider | Notes |
+|---|---|---|
+| set | Google Maps JavaScript API | Loaded from `maps.googleapis.com` on demand |
+| unset | Leaflet + OpenStreetMap | Served from `public/vendor/leaflet`, same origin |
+
+Both paths draw the same popups, the same loading shimmer and the same dark
+palette, so switching between them changes nothing the reader can see except the
+base map itself.
+
+Leaflet is committed under `public/vendor/` rather than pulled from a CDN. It
+used to load from `unpkg.com`, and whenever that request was slow or blocked the
+page showed an empty bordered box with nothing to say why. A same-origin file
+cannot fail that way.
+
+**Getting a browser key.** Google Cloud console → APIs & Services →
+Credentials → Create API key. Then, on the key itself:
+
+- *Application restrictions*: **HTTP referrers**, listing your domain and
+  `http://localhost:3000/*`.
+- *API restrictions*: **Maps JavaScript API** only.
+
+The key is served to every visitor by `/api/config`, which is how the Maps JS
+API works — a browser key is public by design and the referrer restriction is
+what protects it. Never put a server key or an unrestricted key in this
+variable. `server.js` already allows Google's origins in the Content Security
+Policy; no further change is needed.
+
+If the key is wrong, restricted to the wrong referrer, or has billing disabled,
+Google calls `gm_authFailure`. `public/map.js` catches that, rebuilds every live
+map on OpenStreetMap and tells the reader — instead of leaving a grey rectangle.
 
 ### Database
 

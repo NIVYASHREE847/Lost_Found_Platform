@@ -13,10 +13,10 @@
 
     <link rel="icon" type="image/png" href="favicon.png">
     <link rel="apple-touch-icon" href="icons/icon-192.png">
-    <link rel="manifest" href="manifest.json?v=6">
+    <link rel="manifest" href="manifest.json?v=7">
 
     <link rel="preload" href="fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="style.css?v=3">
+    <link rel="stylesheet" href="style.css?v=4">
 
     <script>
         // Applied before first paint so the correct theme is painted once,
@@ -170,7 +170,30 @@
                     <button type="submit" class="btn btn--primary">Search</button>
                 </form>
 
-                <p class="hero__alt">Found something instead? <a href="#report">Post it in a minute →</a></p>
+                <!-- The two things a first-time visitor wants are one tap
+                     away: look through everything, or narrow it down. The
+                     third posts an item. No scrolling required to find any
+                     of them. -->
+                <div class="hero__actions">
+                    <button type="button" class="btn btn--primary" id="browse-items">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="#i-grid" />
+                        </svg>
+                        Browse all items
+                    </button>
+                    <button type="button" class="btn btn--secondary" id="search-items">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="#i-search" />
+                        </svg>
+                        Search &amp; filter
+                    </button>
+                    <a class="btn btn--ghost" href="#report">
+                        <svg class="icon" aria-hidden="true">
+                            <use href="#i-post" />
+                        </svg>
+                        Report an item
+                    </a>
+                </div>
             </div>
         </section>
 
@@ -457,11 +480,12 @@
 
     <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
 
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-        integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
-    <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
-        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
-    <script defer src="script.js?v=5"></script>
+    <!-- Map assets are no longer fetched up front. map.js asks the server
+         which provider to use and loads only that one - Google Maps, or the
+         Leaflet build in public/vendor, which is same-origin and so cannot be
+         taken out by a CDN outage. -->
+    <script defer src="map.js?v=1"></script>
+    <script defer src="script.js?v=6"></script>
 </body>
 
 </html>

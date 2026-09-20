@@ -23,9 +23,24 @@ app.set('trust proxy', 1);
 
 /* ---------------------------------------------------------------- security */
 
-// Leaflet is the only remaining third-party asset. Font Awesome, flatpickr
-// and Google Fonts were removed in the redesign, so the CSP narrowed with it.
-const LEAFLET_CDN = 'https://unpkg.com';
+// Leaflet is served from public/vendor, not a CDN: an unreachable unpkg.com
+// used to leave the map a blank bordered box with nothing in the UI to say
+// why. The only third-party map origins left are Google's, and those are
+// reached solely when GOOGLE_MAPS_API_KEY is configured.
+const GOOGLE_MAPS_ORIGINS = {
+  script: ['https://maps.googleapis.com'],
+  style: ['https://fonts.googleapis.com'],
+  font: ['https://fonts.gstatic.com'],
+  img: [
+    'https://maps.googleapis.com',
+    'https://maps.gstatic.com',
+    'https://*.googleapis.com',
+    'https://*.gstatic.com',
+    'https://*.ggpht.com',
+    'https://*.google.com'
+  ],
+  connect: ['https://maps.googleapis.com']
+};
 
 app.use(
   helmet({
@@ -35,25 +50,27 @@ app.use(
         // 'unsafe-inline' covers the pre-paint theme script in index.html,
         // which must run before first paint to avoid a flash of the wrong
         // theme and so cannot be deferred to an external file.
-        scriptSrc: ["'self'", "'unsafe-inline'", LEAFLET_CDN],
-        styleSrc: ["'self'", "'unsafe-inline'", LEAFLET_CDN],
-        fontSrc: ["'self'"],
+        scriptSrc: ["'self'", "'unsafe-inline'", ...GOOGLE_MAPS_ORIGINS.script],
+        styleSrc: ["'self'", "'unsafe-inline'", ...GOOGLE_MAPS_ORIGINS.style],
+        fontSrc: ["'self'", ...GOOGLE_MAPS_ORIGINS.font],
         imgSrc: [
           "'self'",
           'data:',
           'blob:',
           'https://res.cloudinary.com',
           'https://*.tile.openstreetmap.org',
-          LEAFLET_CDN
+          ...GOOGLE_MAPS_ORIGINS.img
         ],
-        connectSrc: ["'self'"],
+        connectSrc: ["'self'", ...GOOGLE_MAPS_ORIGINS.connect],
+        // The Maps JS API spins up its renderer in a blob worker.
+        workerSrc: ["'self'", 'blob:'],
         objectSrc: ["'none'"],
         baseUri: ["'self'"],
         formAction: ["'self'"],
         frameAncestors: ["'none'"]
       }
     },
-    // Cross-origin isolation would block the Leaflet assets above.
+    // Cross-origin isolation would block the map assets above.
     crossOriginEmbedderPolicy: false
   })
 );
@@ -179,6 +196,29 @@ a{color:#7dd3fc}main{max-width:32rem}</style>
 <main><h1>${title}</h1><p>${body}</p><p><a href="/">Back to Inocreal</a></p></main>`;
 
 /* ------------------------------------------------------------------ routes */
+
+/**
+ * Public front-end configuration.
+ *
+ * The Maps key here is a *browser* key. Browser keys are designed to be
+ * visible - the protection is the HTTP-referrer restriction set on the key in
+ * the Google Cloud console, not secrecy. Never put a server key in this
+ * response. When the variable is unset the front end falls back to the
+ * self-hosted Leaflet build, so the map still works with nothing configured.
+ */
+app.get(
+  '/api/config',
+  readLimiter,
+  wrap(async (req, res) => {
+    const key = (process.env.GOOGLE_MAPS_API_KEY || '').trim();
+    res.set('Cache-Control', 'public, max-age=300');
+    res.json({
+      maps_provider: key ? 'google' : 'osm',
+      maps_api_key: key,
+      maps_map_id: (process.env.GOOGLE_MAPS_MAP_ID || '').trim()
+    });
+  })
+);
 
 app.get(
   '/api/health',

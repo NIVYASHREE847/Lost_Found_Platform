@@ -19,6 +19,43 @@ test('health check reports the database is reachable', async () => {
   assert.equal(res.body.ok, true);
 });
 
+/* ------------------------------------------------------------ map config */
+
+test('the front-end config names a map provider and never leaks a server key', async () => {
+  const previous = process.env.GOOGLE_MAPS_API_KEY;
+  delete process.env.GOOGLE_MAPS_API_KEY;
+
+  const { app } = makeApp();
+  const res = await request(app).get('/api/config').expect(200);
+
+  // No key configured: the page must still get a usable provider.
+  assert.equal(res.body.maps_provider, 'osm');
+  assert.equal(res.body.maps_api_key, '');
+  // Only map fields belong in this response.
+  assert.deepEqual(Object.keys(res.body).sort(), [
+    'maps_api_key',
+    'maps_map_id',
+    'maps_provider'
+  ]);
+
+  if (previous === undefined) delete process.env.GOOGLE_MAPS_API_KEY;
+  else process.env.GOOGLE_MAPS_API_KEY = previous;
+});
+
+test('a configured maps key switches the provider to google', async () => {
+  const previous = process.env.GOOGLE_MAPS_API_KEY;
+  process.env.GOOGLE_MAPS_API_KEY = '  AIzaTestKey  ';
+
+  const { app } = makeApp();
+  const res = await request(app).get('/api/config').expect(200);
+
+  assert.equal(res.body.maps_provider, 'google');
+  assert.equal(res.body.maps_api_key, 'AIzaTestKey');
+
+  if (previous === undefined) delete process.env.GOOGLE_MAPS_API_KEY;
+  else process.env.GOOGLE_MAPS_API_KEY = previous;
+});
+
 /* ------------------------------------------------------------ report flow */
 
 test('a valid report is accepted and confirmed by email', async () => {

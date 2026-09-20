@@ -77,8 +77,17 @@
   --radius-lg: 20px;
   --radius-full: 999px;
 
-  --container: 72rem;
+  --container: 78rem;
   --container-narrow: 40rem;
+
+  /* Layout rhythm. These are the only two values the page frame uses, so the
+     whole document tightens or loosens from here. They are fluid rather than
+     stepped: the old flat 4rem/6rem block padding was two thirds of a phone
+     screen between one section and the next, and left a 20rem gutter either
+     side of a 1152px container on a wide monitor. */
+  --gutter: clamp(1rem, 3.5vw, 2rem);
+  --section-y: clamp(2.25rem, 4.5vw, 3.75rem);
+  --hero-y: clamp(2.5rem, 5.5vw, 4.25rem);
 
   --duration-fast: 120ms;
   --duration-base: 220ms;
@@ -326,13 +335,7 @@ textarea {
   width: 100%;
   max-width: var(--container);
   margin-inline: auto;
-  padding-inline: var(--space-4);
-}
-
-@media (min-width: 48rem) {
-  .container {
-    padding-inline: var(--space-6);
-  }
+  padding-inline: var(--gutter);
 }
 
 .icon {
@@ -463,7 +466,7 @@ textarea {
 
 .hero {
   position: relative;
-  padding-block: var(--space-9) var(--space-8);
+  padding-block: var(--hero-y) var(--section-y);
   overflow: hidden;
 }
 
@@ -473,7 +476,7 @@ textarea {
    the form and the footer. Constrain the children instead, and the hero's
    left edge lines up with every other section. */
 .hero__inner > * {
-  max-width: 48rem;
+  max-width: 52rem;
 }
 
 .eyebrow {
@@ -512,8 +515,8 @@ textarea {
 .hero__lead {
   font-size: var(--text-lg);
   color: var(--ink-muted);
-  max-width: 34rem;
-  margin-bottom: var(--space-6);
+  max-width: 38rem;
+  margin-bottom: var(--space-5);
 }
 
 /* The search field is the hero's primary control: most visitors arrive to
@@ -524,7 +527,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  max-width: 34rem;
+  max-width: 38rem;
   padding: var(--space-2);
   padding-left: calc(var(--space-4) * 2 + 0.5rem);
   background: var(--surface);
@@ -562,10 +565,19 @@ textarea {
   box-shadow: none;
 }
 
-.hero__alt {
+/* Browse / Search / Report. Three taps that cover everything the site does,
+   above the fold on a phone, so nothing needs to be discovered by scrolling. */
+.hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin-top: var(--space-4);
-  font-size: var(--text-sm);
-  color: var(--ink-muted);
+}
+
+@media (max-width: 26rem) {
+  .hero__actions .btn {
+    flex: 1 1 100%;
+  }
 }
 
 @media (max-width: 30rem) {
@@ -638,7 +650,7 @@ textarea {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: var(--space-3);
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-4);
 }
 
 .chips {
@@ -766,7 +778,7 @@ textarea {
 /* ------------------------------------------------------------ 7. sections */
 
 .section {
-  padding-block: var(--space-8);
+  padding-block: var(--section-y);
 }
 
 .section--alt {
@@ -775,8 +787,8 @@ textarea {
 }
 
 .section__head {
-  max-width: 40rem;
-  margin-bottom: var(--space-6);
+  max-width: 44rem;
+  margin-bottom: var(--space-5);
 }
 
 .section__head p {
@@ -789,7 +801,7 @@ textarea {
 
 .form-card {
   max-width: var(--container-narrow);
-  padding: var(--space-6);
+  padding: clamp(var(--space-4), 3vw, var(--space-6));
   background: var(--surface);
   border: var(--border);
   border-radius: var(--radius-lg);
@@ -807,11 +819,11 @@ textarea {
 .fieldset {
   border: 0;
   padding: 0;
-  margin: 0 0 var(--space-6);
+  margin: 0 0 var(--space-5);
 }
 
 .fieldset:last-of-type {
-  margin-bottom: var(--space-5);
+  margin-bottom: var(--space-4);
 }
 
 .fieldset__legend {
@@ -1111,7 +1123,7 @@ select {
   align-items: center;
   gap: var(--space-3);
   flex-wrap: wrap;
-  margin-bottom: var(--space-6);
+  margin-bottom: var(--space-3);
 }
 
 .search {
@@ -1552,8 +1564,8 @@ select {
 /* ------------------------------------------------------------- 12. footer */
 
 .site-footer {
-  padding-block: var(--space-7);
-  margin-top: var(--space-8);
+  padding-block: var(--space-6);
+  margin-top: var(--section-y);
   background: var(--bg-subtle);
   border-top: var(--border);
   font-size: var(--text-sm);
@@ -1584,10 +1596,79 @@ select {
   text-decoration: underline;
 }
 
-/* ------------------------------------------------------- 14. leaflet skin */
+/* ----------------------------------------------------------- 14. map skin */
 
-/* Leaflet ships light-only chrome; these rules pull it onto our tokens so
-   the map does not look pasted in, especially in dark mode. */
+/* Shared chrome first, then the provider-specific overrides. Both map
+   providers get the same surface, the same popup and the same loading state,
+   so swapping one for the other is invisible to the reader. */
+
+.map-picker,
+.items-map {
+  position: relative;
+  background: var(--bg-subtle);
+}
+
+/* Google Maps and Leaflet both need a beat to fetch their runtime. Without
+   this the container is an empty bordered rectangle, which reads as broken
+   rather than as loading - the single most common complaint about the old
+   map. */
+.map-picker.is-loading::after,
+.items-map.is-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    100deg,
+    var(--bg-subtle) 30%,
+    var(--surface) 50%,
+    var(--bg-subtle) 70%
+  );
+  background-size: 220% 100%;
+  animation: shimmer 1.4s infinite linear;
+}
+
+/* Shown in place of the map when no provider could be loaded at all. */
+.map-fallback {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  margin: 0;
+  padding: var(--space-4);
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--ink-muted);
+}
+
+/* The popup body is one element built in script.js and handed to whichever
+   provider is live, so it is styled once here rather than twice below. */
+.map-popup {
+  min-width: 12rem;
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: var(--leading-snug);
+  color: var(--ink);
+}
+
+.map-popup h3 {
+  font-size: var(--text-base);
+  margin-bottom: var(--space-2);
+}
+
+.map-popup .item-card__meta {
+  margin-bottom: var(--space-1);
+}
+
+.popup-actions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+/* --- Leaflet --- */
+
 .leaflet-container {
   font-family: var(--font-sans);
   background: var(--bg-subtle);
@@ -1607,27 +1688,36 @@ select {
 
 .leaflet-popup-content {
   margin: var(--space-4);
-  font-size: var(--text-sm);
-  line-height: var(--leading-snug);
 }
 
-.leaflet-popup-content h3 {
-  font-size: var(--text-base);
-  margin-bottom: var(--space-2);
+/* --- Google Maps --- */
+
+/* Google paints its own bubble. Only the inner surface and the tail are
+   ours; the rest of the widget is left alone on purpose, because its
+   internals are renamed between releases and over-styling them breaks
+   silently on the next one. */
+.gm-style .gm-style-iw-c {
+  padding: 0;
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-lg);
 }
 
-.leaflet-popup-content p {
-  display: flex;
-  gap: var(--space-2);
-  color: var(--ink-muted);
-  margin-bottom: var(--space-1);
+.gm-style .gm-style-iw-d {
+  padding: var(--space-4);
+  overflow: auto !important;
 }
 
-.popup-actions {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
+.gm-style .gm-style-iw-tc::after {
+  background: var(--surface-raised);
+}
+
+/* Google's close button is a white-on-white <button> against our dark
+   surface, so it is recoloured rather than hidden - it is the only way out
+   of the bubble on a touch screen. */
+.gm-style .gm-style-iw-c button[aria-label='Close'] span,
+.gm-style .gm-ui-hover-effect > span {
+  background-color: var(--ink-muted) !important;
 }
 
 .leaflet-control-zoom a,
@@ -2023,7 +2113,6 @@ select {
   transform: scale(0.96);
 }
 
-.skip-link,
-.hero__alt a {
+.skip-link {
   transition: color var(--duration-fast);
 }

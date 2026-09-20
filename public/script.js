@@ -150,8 +150,6 @@
   let visibleItems = [];
   let activeType = 'ALL';
   let isMapView = false;
-  let itemsMap = null;
-  let markers = [];
 
   const formatDate = (v) => {
     const d = new Date(v);
@@ -357,15 +355,33 @@
     filterTimer = setTimeout(applyFilter, 120);
   });
 
+  const feedSection = $('feed');
+
+  function goToFeed(focusSearch) {
+    feedSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    // Focusing first would make the browser jump straight to the field and
+    // cancel the smooth scroll, so it waits for the scroll to settle.
+    if (focusSearch) setTimeout(() => searchInput.focus({ preventScroll: true }), 450);
+  }
+
   // The hero search is the same filter, reached from the top of the page.
   if (heroForm) {
     heroForm.addEventListener('submit', (e) => {
       e.preventDefault();
       searchInput.value = heroSearch.value;
       applyFilter();
-      document.getElementById('feed').scrollIntoView({ behavior: 'smooth' });
+      goToFeed(false);
     });
   }
+
+  // Hero shortcuts. Browse drops every filter first, so it always means
+  // "show me everything" even after an earlier search.
+  $('browse-items').addEventListener('click', () => {
+    resetFilters();
+    goToFeed(false);
+  });
+
+  $('search-items').addEventListener('click', () => goToFeed(true));
 
   async function fetchItems() {
     showSkeletons();
@@ -393,21 +409,30 @@
 
   /* ---------------------------------------------------------------- 5. map */
 
-  const TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-  const TILE_ATTR =
-    '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
-  const DEFAULT_VIEW = [20, 0];
+  // Both maps go through window.InocrealMap (public/map.js), which picks
+  // Google Maps when a browser key is configured and falls back to a
+  // self-hosted Leaflet/OpenStreetMap build otherwise. Nothing in this file
+  // touches google.maps or L directly.
+  const FALLBACK_NOTE = ' Showing the standard map instead.';
+  let itemsMapPromise = null;
 
   function ensureItemsMap() {
-    if (itemsMap || typeof L === 'undefined') return itemsMap;
-    itemsMap = L.map(itemsMapEl, { scrollWheelZoom: false }).setView(DEFAULT_VIEW, 2);
-    L.tileLayer(TILES, { attribution: TILE_ATTR, maxZoom: 19 }).addTo(itemsMap);
-    return itemsMap;
+    if (!itemsMapPromise) {
+      itemsMapPromise = window.InocrealMap.create(itemsMapEl, {
+        onFallback: (reason) => toast(reason + FALLBACK_NOTE, 'error')
+      }).catch((err) => {
+        console.error('Items map failed to load:', err);
+        itemsMapPromise = null; // a later toggle gets a fresh attempt
+        return null;
+      });
+    }
+    return itemsMapPromise;
   }
 
-  // Leaflet accepts an Element, which keeps the no-innerHTML rule intact.
+  // Both providers accept an Element, which keeps the no-innerHTML rule intact.
   function popupFor(item) {
     const wrap = document.createElement('div');
+    wrap.className = 'map-popup';
 
     const title = document.createElement('h3');
     title.textContent = item.item_name;
@@ -435,23 +460,16 @@
     return wrap;
   }
 
-  function populateMap(items) {
-    const map = ensureItemsMap();
+  async function populateMap(items) {
+    const map = await ensureItemsMap();
     if (!map) return;
 
-    markers.forEach((m) => map.removeLayer(m));
-    markers = [];
-
-    items.forEach((item) => {
-      if (item.latitude == null || item.longitude == null) return;
-      const marker = L.marker([item.latitude, item.longitude]).addTo(map).bindPopup(popupFor(item));
-      markers.push(marker);
-    });
-
-    if (markers.length) map.fitBounds(L.featureGroup(markers).getBounds(), { padding: [40, 40] });
+    const located = items.filter((item) => item.latitude != null && item.longitude != null);
+    map.setMarkers(located, popupFor);
+    map.fitMarkers();
   }
 
-  toggleViewBtn.addEventListener('click', () => {
+  toggleViewBtn.addEventListener('click', async () => {
     isMapView = !isMapView;
     itemsGrid.hidden = isMapView;
     itemsMapEl.hidden = !isMapView;
@@ -459,38 +477,64 @@
     toggleViewLabel.textContent = isMapView ? 'Grid view' : 'Map view';
     toggleViewBtn.querySelector('use').setAttribute('href', isMapView ? '#i-grid' : '#i-map');
 
-    if (isMapView) {
-      const map = ensureItemsMap();
-      if (!map) {
-        toast('Map could not load. Please try again.', 'error');
-        return;
-      }
-      // Leaflet measures a hidden container as 0x0, so size it after reveal.
-      requestAnimationFrame(() => {
-        map.invalidateSize();
-        applyFilter();
-      });
+    if (!isMapView) return;
+
+    itemsMapEl.classList.add('is-loading');
+    const map = await ensureItemsMap();
+    itemsMapEl.classList.remove('is-loading');
+
+    if (!map) {
+      toast('The map could not load. Please try again.', 'error');
+      return;
     }
+
+    // A map sized while its container is hidden comes back 0x0, so measure
+    // it only after the reveal has been painted.
+    requestAnimationFrame(() => {
+      map.refresh();
+      populateMap(visibleItems);
+    });
   });
 
   /* ---------------------------------------------------- 6. location picker */
 
+  const pickerEl = $('map-picker');
   let pickerMap = null;
-  let pickerMarker = null;
 
   function setPin(lat, lng) {
     $('latitude').value = lat;
     $('longitude').value = lng;
-    const latlng = L.latLng(lat, lng);
-    if (pickerMarker) pickerMarker.setLatLng(latlng);
-    else pickerMarker = L.marker(latlng).addTo(pickerMap);
+    if (pickerMap) pickerMap.setPin(lat, lng);
   }
 
-  function initPicker() {
-    if (typeof L === 'undefined') return;
-    pickerMap = L.map('map-picker', { scrollWheelZoom: false }).setView(DEFAULT_VIEW, 2);
-    L.tileLayer(TILES, { attribution: TILE_ATTR, maxZoom: 19 }).addTo(pickerMap);
-    pickerMap.on('click', (e) => setPin(e.latlng.lat, e.latlng.lng));
+  let pickerPromise = null;
+
+  // Idempotent: the observer below, and the "use my location" button, both
+  // reach for the picker and must not build it twice.
+  function ensurePicker() {
+    if (!pickerPromise) pickerPromise = initPicker();
+    return pickerPromise;
+  }
+
+  async function initPicker() {
+    pickerEl.classList.add('is-loading');
+    try {
+      pickerMap = await window.InocrealMap.create(pickerEl, {
+        onFallback: (reason) => toast(reason + FALLBACK_NOTE, 'error')
+      });
+      pickerMap.onClick(setPin);
+    } catch (err) {
+      // A pin is optional - the typed location is the required field - so the
+      // form stays usable and says so rather than leaving an empty grey box.
+      console.error('Location picker failed to load:', err);
+      const note = document.createElement('p');
+      note.className = 'map-fallback';
+      note.textContent = 'The map could not load. The location you typed above is enough.';
+      pickerEl.replaceChildren(note);
+      locateBtn.hidden = true;
+    } finally {
+      pickerEl.classList.remove('is-loading');
+    }
   }
 
   // Geolocation runs only on an explicit click. Prompting on load asked for
@@ -500,12 +544,13 @@
   if (!navigator.geolocation) {
     locateBtn.hidden = true;
   } else {
-    locateBtn.addEventListener('click', () => {
+    locateBtn.addEventListener('click', async () => {
       locateBtn.disabled = true;
+      await ensurePicker();
       navigator.geolocation.getCurrentPosition(
         ({ coords }) => {
           if (pickerMap) {
-            pickerMap.setView([coords.latitude, coords.longitude], 15);
+            pickerMap.setView(coords.latitude, coords.longitude, 15);
             setPin(coords.latitude, coords.longitude);
           }
           locateBtn.disabled = false;
@@ -610,10 +655,7 @@
       reportForm.reset();
       fileDrop.classList.remove('has-file');
       fileName.textContent = 'Tap to take or choose a photo';
-      if (pickerMarker && pickerMap) {
-        pickerMap.removeLayer(pickerMarker);
-        pickerMarker = null;
-      }
+      if (pickerMap) pickerMap.clearPin();
 
       setStatus(
         reportStatus,
@@ -841,7 +883,24 @@
 
   /* ------------------------------------------------------------- 11. init */
 
-  initPicker();
+  // The picker is built only once the report form is near the viewport.
+  // Building it on load cost every visitor a map load - billable on Google
+  // Maps - when most visitors only ever search.
+  const reportSection = $('report');
+  if ('IntersectionObserver' in window) {
+    const pickerObserver = new IntersectionObserver(
+      (entries, obs) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        obs.disconnect();
+        ensurePicker();
+      },
+      { rootMargin: '300px' }
+    );
+    pickerObserver.observe(reportSection);
+  } else {
+    ensurePicker();
+  }
+
   fetchItems();
 
   document
