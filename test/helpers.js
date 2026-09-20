@@ -3,6 +3,12 @@
  * smoke tests exercise routing, validation, privacy and error handling
  * without needing a live TiDB cluster or sending real email.
  */
+// The rate limiters in server.js skip themselves when NODE_ENV is 'test', and
+// the suite deliberately drives the same endpoint many times in a row. Setting
+// it here rather than in the npm script keeps `npm test` working on Windows,
+// where a VAR=value prefix is not shell syntax.
+process.env.NODE_ENV = 'test';
+
 const Module = require('module');
 
 const dbPath = require.resolve('../lib/db');
