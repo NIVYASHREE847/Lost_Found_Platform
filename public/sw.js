@@ -33,11 +33,14 @@ const SHELL_ASSETS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) =>
-      // addAll is all-or-nothing; add each asset separately so one 404 cannot
-      // abort the whole install.
-      Promise.allSettled(SHELL_ASSETS.map((url) => cache.add(url)))
-    ).then(() => self.skipWaiting())
+    caches
+      .open(SHELL_CACHE)
+      .then((cache) =>
+        // addAll is all-or-nothing; add each asset separately so one 404 cannot
+        // abort the whole install.
+        Promise.allSettled(SHELL_ASSETS.map((url) => cache.add(url)))
+      )
+      .then(() => self.skipWaiting())
   );
 });
 

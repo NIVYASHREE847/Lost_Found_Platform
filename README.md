@@ -39,14 +39,14 @@ there are no user accounts.
 
 ## API
 
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/api/health` | Liveness plus database reachability |
-| `GET` | `/api/config` | Which map provider the page should use, and the browser key if there is one |
-| `GET` | `/api/items` | Open items. Excludes `contact_info` and `resolve_token` |
-| `POST` | `/api/items` | Report an item. `multipart/form-data` with an `image` field |
-| `POST` | `/api/items/:id/claim` | Send a message to the reporter. JSON |
-| `GET` | `/api/items/:id/resolve?token=` | Close a report. Link is emailed to the reporter |
+| Method | Path                            | Purpose                                                                     |
+| ------ | ------------------------------- | --------------------------------------------------------------------------- |
+| `GET`  | `/api/health`                   | Liveness plus database reachability                                         |
+| `GET`  | `/api/config`                   | Which map provider the page should use, and the browser key if there is one |
+| `GET`  | `/api/items`                    | Open items. Excludes `contact_info` and `resolve_token`                     |
+| `POST` | `/api/items`                    | Report an item. `multipart/form-data` with an `image` field                 |
+| `POST` | `/api/items/:id/claim`          | Send a message to the reporter. JSON                                        |
+| `GET`  | `/api/items/:id/resolve?token=` | Close a report. Link is emailed to the reporter                             |
 
 Rate limits: 5 reports and 10 claims per 15 minutes per IP, 120 reads per minute.
 
@@ -69,27 +69,27 @@ Every value is read from the environment; nothing is hardcoded. `.env` is
 gitignored and must never be committed. `.env.example` lists all of these with
 placeholder values.
 
-| Variable | Required | Notes |
-|---|---|---|
-| `DB_HOST` | yes | TiDB Serverless gateway host |
-| `DB_PORT` | yes | `4000` for TiDB (not 3306) |
-| `DB_USER` | yes | TiDB users look like `xxxxxxxx.root` |
-| `DB_PASSWORD` | yes | |
-| `DB_NAME` | yes | e.g. `lost_found_db` |
-| `DB_SSL` | no | TLS is **on by default** for any non-local host. Set `false` only for a local container |
-| `DB_POOL_SIZE` | no | Default `2`. See [Serverless notes](#serverless-notes) before raising it |
-| `GOOGLE_MAPS_API_KEY` | no | Browser key. Unset means the map falls back to OpenStreetMap |
-| `GOOGLE_MAPS_MAP_ID` | no | Cloud-styled map ID. Unset is fine — the dark palette lives in `public/map.js` |
-| `CLOUDINARY_CLOUD_NAME` | yes | |
-| `CLOUDINARY_API_KEY` | yes | |
-| `CLOUDINARY_API_SECRET` | yes | |
-| `EMAIL_USER` | yes | Sending address |
-| `EMAIL_PASS` | yes | Gmail **App Password**, 16 characters — not the account password |
-| `EMAIL_SERVICE` | no | Default `gmail` |
-| `PUBLIC_BASE_URL` | prod | Base URL for the resolve links in outbound email |
-| `CORS_ORIGIN` | no | Lock the browser API to one origin. Unset allows any |
-| `IP_SALT` | prod | Long random string, salts the stored hash of claimant IPs |
-| `PORT` | no | Default `3000` |
+| Variable                | Required | Notes                                                                                   |
+| ----------------------- | -------- | --------------------------------------------------------------------------------------- |
+| `DB_HOST`               | yes      | TiDB Serverless gateway host                                                            |
+| `DB_PORT`               | yes      | `4000` for TiDB (not 3306)                                                              |
+| `DB_USER`               | yes      | TiDB users look like `xxxxxxxx.root`                                                    |
+| `DB_PASSWORD`           | yes      |                                                                                         |
+| `DB_NAME`               | yes      | e.g. `lost_found_db`                                                                    |
+| `DB_SSL`                | no       | TLS is **on by default** for any non-local host. Set `false` only for a local container |
+| `DB_POOL_SIZE`          | no       | Default `2`. See [Serverless notes](#serverless-notes) before raising it                |
+| `GOOGLE_MAPS_API_KEY`   | no       | Browser key. Unset means the map falls back to OpenStreetMap                            |
+| `GOOGLE_MAPS_MAP_ID`    | no       | Cloud-styled map ID. Unset is fine — the dark palette lives in `public/map.js`          |
+| `CLOUDINARY_CLOUD_NAME` | yes      |                                                                                         |
+| `CLOUDINARY_API_KEY`    | yes      |                                                                                         |
+| `CLOUDINARY_API_SECRET` | yes      |                                                                                         |
+| `EMAIL_USER`            | yes      | Sending address                                                                         |
+| `EMAIL_PASS`            | yes      | Gmail **App Password**, 16 characters — not the account password                        |
+| `EMAIL_SERVICE`         | no       | Default `gmail`                                                                         |
+| `PUBLIC_BASE_URL`       | prod     | Base URL for the resolve links in outbound email                                        |
+| `CORS_ORIGIN`           | no       | Lock the browser API to one origin. Unset allows any                                    |
+| `IP_SALT`               | prod     | Long random string, salts the stored hash of claimant IPs                               |
+| `PORT`                  | no       | Default `3000`                                                                          |
 
 If `EMAIL_USER`/`EMAIL_PASS` are absent the app still runs — it logs a warning
 and skips sending, and API responses report `confirmation_email_sent: false`.
@@ -99,10 +99,10 @@ and skips sending, and API responses report `confirmation_email_sent: false`.
 The map is provider-agnostic. `public/map.js` asks `/api/config` which provider
 to use and loads only that one:
 
-| `GOOGLE_MAPS_API_KEY` | Provider | Notes |
-|---|---|---|
-| set | Google Maps JavaScript API | Loaded from `maps.googleapis.com` on demand |
-| unset | Leaflet + OpenStreetMap | Served from `public/vendor/leaflet`, same origin |
+| `GOOGLE_MAPS_API_KEY` | Provider                   | Notes                                            |
+| --------------------- | -------------------------- | ------------------------------------------------ |
+| set                   | Google Maps JavaScript API | Loaded from `maps.googleapis.com` on demand      |
+| unset                 | Leaflet + OpenStreetMap    | Served from `public/vendor/leaflet`, same origin |
 
 Both paths draw the same popups, the same loading shimmer and the same dark
 palette, so switching between them changes nothing the reader can see except the
@@ -116,9 +116,9 @@ cannot fail that way.
 **Getting a browser key.** Google Cloud console → APIs & Services →
 Credentials → Create API key. Then, on the key itself:
 
-- *Application restrictions*: **HTTP referrers**, listing your domain and
+- _Application restrictions_: **HTTP referrers**, listing your domain and
   `http://localhost:3000/*`.
-- *API restrictions*: **Maps JavaScript API** only.
+- _API restrictions_: **Maps JavaScript API** only.
 
 The key is served to every visitor by `/api/config`, which is how the Maps JS
 API works — a browser key is public by design and the referrer restriction is
@@ -152,14 +152,14 @@ npm run db:init
 
 ## Scripts
 
-| Command | Does |
-|---|---|
-| `npm start` | Run the server |
-| `npm run dev` | Run with `--watch` |
-| `npm run db:init` | Create/update tables from `db/schema.sql` |
-| `npm test` | Smoke tests (no database or network needed) |
-| `npm run lint` | ESLint |
-| `npm run format` | Prettier |
+| Command           | Does                                        |
+| ----------------- | ------------------------------------------- |
+| `npm start`       | Run the server                              |
+| `npm run dev`     | Run with `--watch`                          |
+| `npm run db:init` | Create/update tables from `db/schema.sql`   |
+| `npm test`        | Smoke tests (no database or network needed) |
+| `npm run lint`    | ESLint                                      |
+| `npm run format`  | Prettier                                    |
 
 ### `scripts/reset_platform.js` — destructive
 
@@ -206,8 +206,7 @@ you ever see `ER_CON_COUNT_ERROR`, lower `DB_POOL_SIZE` to `1` before reaching
 for a proxy.
 
 **Payload limit.** Vercel caps request bodies at 4.5 MB. Uploads are capped at
-4 MB server-side so oversized photos get a readable error instead of an opaque
-413. Modern phone cameras routinely exceed this — see *Known gaps*.
+4 MB server-side so oversized photos get a readable error instead of an opaque 413. Modern phone cameras routinely exceed this — see _Known gaps_.
 
 **Duration.** `maxDuration` is 30s. The report path does a Cloudinary upload, a
 database insert and an SMTP handshake in sequence; SMTP is the slow part.

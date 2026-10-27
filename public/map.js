@@ -378,11 +378,18 @@
 
     // Every method forwards to whichever provider is live, so a rebuild after
     // an auth failure is invisible to the caller's stored reference.
-    ['onClick', 'setView', 'setPin', 'clearPin', 'setMarkers', 'fitMarkers', 'refresh', 'applyTheme'].forEach(
-      (name) => {
-        api[name] = (...args) => handle.current[name](...args);
-      }
-    );
+    [
+      'onClick',
+      'setView',
+      'setPin',
+      'clearPin',
+      'setMarkers',
+      'fitMarkers',
+      'refresh',
+      'applyTheme'
+    ].forEach((name) => {
+      api[name] = (...args) => handle.current[name](...args);
+    });
 
     // Replayed onto the replacement map, since listeners and pins registered
     // against the dead Google instance would otherwise be lost.

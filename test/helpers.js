@@ -32,7 +32,8 @@ function makeApp({ items = [], failQuery = false } = {}) {
   };
 
   const query = async (sql, params = []) => {
-    if (failQuery) throw Object.assign(new Error('ECONNREFUSED deep internal detail'), { code: 'ECONNREFUSED' });
+    if (failQuery)
+      throw Object.assign(new Error('ECONNREFUSED deep internal detail'), { code: 'ECONNREFUSED' });
     const text = String(sql).replace(/\s+/g, ' ');
 
     if (/^SELECT 1/.test(text)) return [[{ 1: 1 }]];
@@ -59,11 +60,19 @@ function makeApp({ items = [], failQuery = false } = {}) {
       const id = state.items.length + 1;
       state.items.push({
         id,
-        type: params[0], item_name: params[1], location: params[2],
-        date_found_lost: params[3], time_found_lost: params[4],
-        contact_info: params[5], unique_identifiers: params[6],
-        image_url: params[7], latitude: params[8], longitude: params[9],
-        resolve_token: params[10], status: 'OPEN', created_at: new Date().toISOString()
+        type: params[0],
+        item_name: params[1],
+        location: params[2],
+        date_found_lost: params[3],
+        time_found_lost: params[4],
+        contact_info: params[5],
+        unique_identifiers: params[6],
+        image_url: params[7],
+        latitude: params[8],
+        longitude: params[9],
+        resolve_token: params[10],
+        status: 'OPEN',
+        created_at: new Date().toISOString()
       });
       return [{ insertId: id }];
     }

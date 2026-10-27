@@ -21,8 +21,7 @@
     return el;
   };
 
-  const prefersReducedMotion = () =>
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /**
    * Reveal-on-scroll. The .reveal class is applied here rather than in the
@@ -55,7 +54,8 @@
   const root = document.documentElement;
 
   const systemPrefersDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const activeTheme = () => root.getAttribute('data-theme') || (systemPrefersDark() ? 'dark' : 'light');
+  const activeTheme = () =>
+    root.getAttribute('data-theme') || (systemPrefersDark() ? 'dark' : 'light');
 
   let themeTransitionTimer;
 
@@ -230,7 +230,10 @@
     body.append(
       title,
       metaLine('i-pin', item.location),
-      metaLine('i-clock', formatDate(item.date_found_lost) + ' · ' + formatTime(item.time_found_lost))
+      metaLine(
+        'i-clock',
+        formatDate(item.date_found_lost) + ' · ' + formatTime(item.time_found_lost)
+      )
     );
 
     if (item.unique_identifiers) {
@@ -284,7 +287,9 @@
     const total = allItems.length;
     if (!total) {
       resultCount.textContent = '';
-      itemsGrid.appendChild(feedState('i-inbox', 'No items reported yet. Be the first to post one.'));
+      itemsGrid.appendChild(
+        feedState('i-inbox', 'No items reported yet. Be the first to post one.')
+      );
       return;
     }
 
@@ -595,7 +600,9 @@
     fileDrop.classList.add('has-file');
     fileName.textContent = file.name;
     filePreview.src = URL.createObjectURL(file);
-    filePreview.addEventListener('load', () => URL.revokeObjectURL(filePreview.src), { once: true });
+    filePreview.addEventListener('load', () => URL.revokeObjectURL(filePreview.src), {
+      once: true
+    });
   });
 
   /* ------------------------------------------------------- 8. report form */
@@ -644,7 +651,10 @@
     setStatus(reportStatus, 'Posting…', 'pending');
 
     try {
-      const response = await fetch('/api/items', { method: 'POST', body: new FormData(reportForm) });
+      const response = await fetch('/api/items', {
+        method: 'POST',
+        body: new FormData(reportForm)
+      });
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {

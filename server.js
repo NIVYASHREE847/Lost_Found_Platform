@@ -95,8 +95,16 @@ const limiter = (windowMs, max, message) =>
 // keeps its own counters, so these are a speed bump against casual scripted
 // abuse, not a hard global cap. See README for the Redis-backed upgrade.
 const readLimiter = limiter(60000, 120, 'Too many requests. Try again shortly.');
-const writeLimiter = limiter(15 * 60000, 5, 'Too many reports from this address. Try again in 15 minutes.');
-const claimLimiter = limiter(15 * 60000, 10, 'Too many claims from this address. Try again in 15 minutes.');
+const writeLimiter = limiter(
+  15 * 60000,
+  5,
+  'Too many reports from this address. Try again in 15 minutes.'
+);
+const claimLimiter = limiter(
+  15 * 60000,
+  10,
+  'Too many claims from this address. Try again in 15 minutes.'
+);
 
 /* ----------------------------------------------------------------- statics */
 
@@ -183,7 +191,11 @@ const PUBLIC_COLUMNS = `id, type, item_name, location, date_found_lost, time_fou
 const IP_SALT = process.env.IP_SALT || 'inocreal-default-salt';
 
 const hashIp = (ip) =>
-  crypto.createHash('sha256').update(String(ip) + IP_SALT).digest('hex').slice(0, 32);
+  crypto
+    .createHash('sha256')
+    .update(String(ip) + IP_SALT)
+    .digest('hex')
+    .slice(0, 32);
 
 const baseUrl = (req) => process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`;
 

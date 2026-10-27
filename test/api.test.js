@@ -32,11 +32,7 @@ test('the front-end config names a map provider and never leaks a server key', a
   assert.equal(res.body.maps_provider, 'osm');
   assert.equal(res.body.maps_api_key, '');
   // Only map fields belong in this response.
-  assert.deepEqual(Object.keys(res.body).sort(), [
-    'maps_api_key',
-    'maps_map_id',
-    'maps_provider'
-  ]);
+  assert.deepEqual(Object.keys(res.body).sort(), ['maps_api_key', 'maps_map_id', 'maps_provider']);
 
   if (previous === undefined) delete process.env.GOOGLE_MAPS_API_KEY;
   else process.env.GOOGLE_MAPS_API_KEY = previous;
@@ -124,7 +120,10 @@ test('claimed items are hidden from the feed', async () => {
     items: [validItem, { ...validItem, item_name: 'Gone', status: 'CLAIMED' }]
   });
   const res = await request(app).get('/api/items').expect(200);
-  assert.deepEqual(res.body.map((i) => i.item_name), ['Blue Umbrella']);
+  assert.deepEqual(
+    res.body.map((i) => i.item_name),
+    ['Blue Umbrella']
+  );
 });
 
 test('a database failure returns a generic message, not internals', async () => {
@@ -140,7 +139,10 @@ test('a claim is relayed to the finder without revealing their contact', async (
   const { app, state } = makeApp({ items: [validItem] });
   const res = await request(app)
     .post('/api/items/1/claim')
-    .send({ message: 'It has my initials scratched inside the handle.', claimant_contact: 'owner@example.com' })
+    .send({
+      message: 'It has my initials scratched inside the handle.',
+      claimant_contact: 'owner@example.com'
+    })
     .expect(201);
 
   assert.equal(res.body.delivered, true);
@@ -153,7 +155,10 @@ test('a claim is relayed to the finder without revealing their contact', async (
 
   const toClaimant = state.sent.find((m) => m.to === 'owner@example.com');
   assert.ok(toClaimant, 'the claimant got no receipt');
-  assert.ok(!toClaimant.html.includes('finder@example.com'), "the finder's address leaked to the claimant");
+  assert.ok(
+    !toClaimant.html.includes('finder@example.com'),
+    "the finder's address leaked to the claimant"
+  );
 });
 
 test('claims are rejected for missing items and thin messages', async () => {
@@ -171,14 +176,20 @@ test('claims are rejected for missing items and thin messages', async () => {
 test('a report is closed only by its own resolve token', async () => {
   const { app, state } = makeApp({ items: [validItem] });
 
-  await request(app).get('/api/items/1/resolve?token=' + 'b'.repeat(64)).expect(404);
+  await request(app)
+    .get('/api/items/1/resolve?token=' + 'b'.repeat(64))
+    .expect(404);
   assert.equal(state.items[0].status, 'OPEN');
 
-  await request(app).get('/api/items/1/resolve?token=' + 'a'.repeat(64)).expect(200);
+  await request(app)
+    .get('/api/items/1/resolve?token=' + 'a'.repeat(64))
+    .expect(200);
   assert.equal(state.items[0].status, 'CLAIMED');
 
   // Replaying the same link must not resurrect or re-close it.
-  await request(app).get('/api/items/1/resolve?token=' + 'a'.repeat(64)).expect(404);
+  await request(app)
+    .get('/api/items/1/resolve?token=' + 'a'.repeat(64))
+    .expect(404);
 });
 
 test('a claim on a closed item is refused', async () => {
