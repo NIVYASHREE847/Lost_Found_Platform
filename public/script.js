@@ -748,9 +748,12 @@
     }
 
     $('start-claim-label').textContent = claimLabel(item);
+    // reset() restores every control in the form to its value attribute, and
+    // the hidden id input has none - so it must run before the id is written,
+    // not after, or the claim posts to /api/items//claim and 404s.
+    claimForm.reset();
     $('claim-item-id').value = item.id;
 
-    claimForm.reset();
     claimForm.hidden = true;
     startClaimBtn.hidden = false;
     setStatus(claimStatus, '', null);

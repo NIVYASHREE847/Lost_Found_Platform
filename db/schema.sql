@@ -36,5 +36,15 @@ CREATE TABLE IF NOT EXISTS claims (
     -- pattern, not enough to re-identify anyone.
     submitter_hash    CHAR(32)      NULL,
     created_at        TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_item (item_id, created_at DESC)
+    INDEX idx_item (item_id, created_at DESC),
+    -- Declared, not merely assumed. The claim route checks the item exists
+    -- before inserting, but that guarantee lived in a single `if` in a single
+    -- handler; anything else touching this table had nothing holding it.
+    -- CASCADE also makes deleting an item take its claims with it, so no claim
+    -- can outlive the report it refers to.
+    --
+    -- Requires TiDB v6.6 or later (foreign keys GA in v7.1). TiDB Serverless
+    -- is past that floor. On a cluster where `claims` already exists this
+    -- CREATE is skipped, so apply db/migrations/001_claims_item_fk.sql there.
+    CONSTRAINT fk_claims_item FOREIGN KEY (item_id) REFERENCES items (id) ON DELETE CASCADE
 );

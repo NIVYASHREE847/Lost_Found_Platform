@@ -140,6 +140,18 @@ host produces.
 is safe to re-run. Do not hand-edit tables in the console — change the file and
 re-run the script, or the two will drift.
 
+Every statement in it is `CREATE TABLE IF NOT EXISTS`, so `db:init` creates
+missing tables but never alters one that already exists. Changes to a table
+that is already deployed therefore need a file in `db/migrations/`, applied by
+hand once per database:
+
+```bash
+mysql -h $DB_HOST -P $DB_PORT -u $DB_USER -p $DB_NAME   < db/migrations/001_claims_item_fk.sql
+```
+
+A database created from the current `db/schema.sql` already has everything the
+migrations add and does not need them.
+
 For local iteration without a network round trip, a MySQL 8 container works:
 
 ```bash

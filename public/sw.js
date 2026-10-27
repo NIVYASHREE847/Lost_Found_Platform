@@ -10,9 +10,15 @@
  *   static assets-> stale-while-revalidate (fast, self-healing)
  *   /api/*       -> never cached; a stale lost-and-found feed is worse than none
  */
-const VERSION = 'v13';
+const VERSION = 'v15';
 const SHELL_CACHE = `inocreal-shell-${VERSION}`;
 const ASSET_CACHE = `inocreal-assets-${VERSION}`;
+
+// Must match the query strings in index.html exactly. The Cache API keys on
+// the full URL, so a precached '/script.js' is never read by a page that asks
+// for '/script.js?v=7' - the precached copy was downloaded on every install
+// and never once served. test/assets.test.js holds the two files in step.
+const SCRIPT_URLS = ['/map.js?v=1', '/script.js?v=7'];
 
 const SHELL_ASSETS = [
   '/',
@@ -20,11 +26,13 @@ const SHELL_ASSETS = [
   '/PandP.html',
   '/TandC.html',
   '/style.css',
-  '/script.js',
-  '/map.js',
+  ...SCRIPT_URLS,
   '/logo.png',
   '/favicon.png',
   '/fonts/outfit-latin.woff2',
+  // The extended-Latin subset too, or an offline page with accented
+  // characters falls back mid-render.
+  '/fonts/outfit-latin-ext.woff2',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
   '/manifest.json',
@@ -75,12 +83,24 @@ self.addEventListener('fetch', (event) => {
 async function networkFirst(request) {
   try {
     const response = await fetch(request);
-    const cache = await caches.open(SHELL_CACHE);
-    cache.put(request, response.clone());
+    // fetch() resolves for 4xx and 5xx too - only a network failure rejects -
+    // so without this check an error page is written over the offline shell
+    // and stays there until VERSION is bumped. staleWhileRevalidate below has
+    // always guarded this; networkFirst did not.
+    if (response.ok) {
+      const cache = await caches.open(SHELL_CACHE);
+      cache.put(request, response.clone());
+    }
     return response;
   } catch {
-    const cached = (await caches.match(request)) || (await caches.match('/index.html'));
-    return cached || caches.match('/offline.html');
+    // Every branch is awaited: returning a promise that resolves to undefined
+    // makes respondWith fail with an unexplained network error.
+    return (
+      (await caches.match(request)) ||
+      (await caches.match('/index.html')) ||
+      (await caches.match('/offline.html')) ||
+      Response.error()
+    );
   }
 }
 

@@ -9,13 +9,48 @@
 // where a VAR=value prefix is not shell syntax.
 process.env.NODE_ENV = 'test';
 
+// server.js refuses reports with a 503 when Cloudinary is unconfigured, which
+// is the whole point of that guard. The suite exercises a *configured* server,
+// so stand in dummy credentials; no upload is ever performed, because the
+// tests post JSON rather than multipart.
+process.env.CLOUDINARY_CLOUD_NAME = process.env.CLOUDINARY_CLOUD_NAME || 'test-cloud';
+process.env.CLOUDINARY_API_KEY = process.env.CLOUDINARY_API_KEY || 'test-key';
+process.env.CLOUDINARY_API_SECRET = process.env.CLOUDINARY_API_SECRET || 'test-secret';
+
 const Module = require('module');
 
 const dbPath = require.resolve('../lib/db');
 const mailPath = require.resolve('../lib/mailer');
 const serverPath = require.resolve('../server');
+const multerPath = require.resolve('multer');
+const cloudinaryPath = require.resolve('cloudinary');
 
-function makeApp({ items = [], failQuery = false } = {}) {
+/** Install `exports` as the cached copy of an already-resolved module path. */
+function stub(path, exports) {
+  require.cache[path] = new Module(path, null);
+  require.cache[path].filename = path;
+  require.cache[path].loaded = true;
+  require.cache[path].exports = exports;
+}
+
+/**
+ * Replace multer with a pass-through that attaches a fixed `req.file`, so the
+ * upload-cleanup paths can be exercised without a network round trip to
+ * Cloudinary. Only used when a test asks for a file.
+ */
+function fakeMulter(file) {
+  const realMulter = require('multer');
+  const fake = () => ({
+    single: () => (req, res, next) => {
+      req.file = { ...file };
+      next();
+    }
+  });
+  fake.MulterError = realMulter.MulterError;
+  return fake;
+}
+
+function makeApp({ items = [], failQuery = false, file = null } = {}) {
   const state = {
     items: items.map((it, i) => ({
       id: i + 1,
@@ -28,7 +63,8 @@ function makeApp({ items = [], failQuery = false } = {}) {
       ...it
     })),
     claims: [],
-    sent: []
+    sent: [],
+    destroyed: []
   };
 
   const query = async (sql, params = []) => {
@@ -77,7 +113,12 @@ function makeApp({ items = [], failQuery = false } = {}) {
       return [{ insertId: id }];
     }
     if (/^INSERT INTO claims/.test(text)) {
-      state.claims.push({ item_id: params[0], claimant_contact: params[1], message: params[2] });
+      state.claims.push({
+        item_id: params[0],
+        claimant_contact: params[1],
+        message: params[2],
+        submitter_hash: params[3]
+      });
       return [{ insertId: state.claims.length }];
     }
     if (/^UPDATE items SET status = 'CLAIMED'/.test(text)) {
@@ -91,26 +132,44 @@ function makeApp({ items = [], failQuery = false } = {}) {
     throw new Error('Unhandled SQL in test fake: ' + text.slice(0, 80));
   };
 
-  // Replace the two modules with fakes, then load a fresh copy of the app.
-  for (const p of [dbPath, mailPath, serverPath]) delete require.cache[p];
+  // Replace the dependency modules with fakes, then load a fresh copy of the
+  // app so it binds to them.
+  const realMulter = file ? fakeMulter(file) : null;
+  const realCloudinary = require('cloudinary');
 
-  require.cache[dbPath] = new Module(dbPath, null);
-  require.cache[dbPath].filename = dbPath;
-  require.cache[dbPath].loaded = true;
-  require.cache[dbPath].exports = { db: { query }, sslEnabled: true, host: 'test' };
+  for (const p of [dbPath, mailPath, serverPath, multerPath, cloudinaryPath]) {
+    delete require.cache[p];
+  }
+
+  stub(dbPath, { db: { query }, sslEnabled: true, host: 'test' });
 
   const realMailer = require('../lib/mailer');
-  require.cache[mailPath] = new Module(mailPath, null);
-  require.cache[mailPath].filename = mailPath;
-  require.cache[mailPath].loaded = true;
-  require.cache[mailPath].exports = {
+  stub(mailPath, {
     ...realMailer,
     configured: true,
     send: async (msg) => {
       state.sent.push(msg);
       return { sent: true, id: 'test' };
     }
-  };
+  });
+
+  // Record every Cloudinary deletion so the orphan-cleanup paths are testable.
+  stub(cloudinaryPath, {
+    ...realCloudinary,
+    v2: {
+      ...realCloudinary.v2,
+      config: () => {},
+      uploader: {
+        ...realCloudinary.v2.uploader,
+        destroy: async (publicId) => {
+          state.destroyed.push(publicId);
+          return { result: 'ok' };
+        }
+      }
+    }
+  });
+
+  if (realMulter) stub(multerPath, realMulter);
 
   const app = require('../server');
   return { app, state };

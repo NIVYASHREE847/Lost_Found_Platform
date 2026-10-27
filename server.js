@@ -105,6 +105,10 @@ const claimLimiter = limiter(
   10,
   'Too many claims from this address. Try again in 15 minutes.'
 );
+// Health runs a database round trip per hit against a pool only DB_POOL_SIZE
+// connections wide, so it is capped too - loosely, since real monitors poll
+// every 30 to 60 seconds.
+const healthLimiter = limiter(60000, 30, 'Too many requests. Try again shortly.');
 
 /* ----------------------------------------------------------------- statics */
 
@@ -128,6 +132,21 @@ cloudinary.config({
   api_key: process.env.CLOUDINARY_API_KEY,
   api_secret: process.env.CLOUDINARY_API_SECRET
 });
+
+// A photo is mandatory on a report, and every photo goes to Cloudinary, so
+// without these three variables the report form cannot accept a single
+// submission. Checked up front: the failure is a misconfigured server, not a
+// bad request, and it must not masquerade as a transient upload error the
+// visitor can retry away.
+const uploadsConfigured = Boolean(
+  process.env.CLOUDINARY_CLOUD_NAME &&
+  process.env.CLOUDINARY_API_KEY &&
+  process.env.CLOUDINARY_API_SECRET
+);
+
+if (!uploadsConfigured) {
+  console.warn('[upload] CLOUDINARY_* not set - reports will be refused with 503');
+}
 
 class UploadError extends Error {
   constructor(message) {
@@ -161,9 +180,35 @@ const upload = multer({
   }
 });
 
+/**
+ * multer-storage-cloudinary uploads the image as part of parsing the request,
+ * so by the time a route body runs the asset already exists. A request that is
+ * rejected after that point leaves behind an asset no database row will ever
+ * reference again - invisible to the app, and billable storage for good.
+ *
+ * Best effort: a failed cleanup is logged and swallowed, so it can never mask
+ * the error that triggered it.
+ */
+const discardUpload = async (file) => {
+  if (!file || !file.filename) return;
+  try {
+    await cloudinary.uploader.destroy(file.filename);
+  } catch (err) {
+    console.error('[upload] orphan cleanup failed', {
+      public_id: file.filename,
+      message: err.message
+    });
+  }
+};
+
 /** Run multer and convert its errors into clean 400s instead of crashes. */
-const handleUpload = (req, res, next) =>
-  upload.single('image')(req, res, (err) => {
+const handleUpload = (req, res, next) => {
+  if (!uploadsConfigured) {
+    return res.status(503).json({
+      error: 'Photo uploads are not configured on this server, so reports cannot be accepted yet.'
+    });
+  }
+  return upload.single('image')(req, res, (err) => {
     if (!err) return next();
     if (err instanceof multer.MulterError) {
       const msg =
@@ -176,6 +221,7 @@ const handleUpload = (req, res, next) =>
     console.error('[upload] cloudinary failure', { message: err.message });
     return res.status(502).json({ error: 'Image upload failed. Please try again.' });
   });
+};
 
 /* ------------------------------------------------------------------- utils */
 
@@ -188,7 +234,23 @@ const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).cat
 const PUBLIC_COLUMNS = `id, type, item_name, location, date_found_lost, time_found_lost,
   unique_identifiers, image_url, status, latitude, longitude, created_at`;
 
-const IP_SALT = process.env.IP_SALT || 'inocreal-default-salt';
+// A known salt makes these hashes reversible: the whole IPv4 space is 2^32
+// values, which is minutes of brute force against a constant anyone can read
+// in this file, and the 32-hex truncation does not hide an input space that
+// small. db/schema.sql promises this column cannot re-identify anyone, so a
+// real secret is mandatory wherever that promise matters.
+if (!process.env.IP_SALT) {
+  const message =
+    'IP_SALT is not set. Submitter hashes would be reversible against a published default.';
+  // Fail fast rather than warn: a warning in a serverless log goes unread,
+  // and every claim written under a bad salt stays compromised afterwards.
+  if (process.env.NODE_ENV === 'production') throw new Error(message);
+  console.warn(`[privacy] ${message} Using a random per-process salt.`);
+}
+
+// Random per process when unset. Hashes then stop correlating across
+// restarts, which costs nothing in development and beats a known constant.
+const IP_SALT = process.env.IP_SALT || crypto.randomBytes(32).toString('hex');
 
 const hashIp = (ip) =>
   crypto
@@ -199,13 +261,15 @@ const hashIp = (ip) =>
 
 const baseUrl = (req) => process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`;
 
-const page = (title, body) => `<!doctype html><meta charset="utf-8">
+const page = (title, body, extra = '') => `<!doctype html><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} - Inocreal</title>
 <style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:grid;
 place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}
-a{color:#7dd3fc}main{max-width:32rem}</style>
-<main><h1>${title}</h1><p>${body}</p><p><a href="/">Back to Inocreal</a></p></main>`;
+a{color:#7dd3fc}main{max-width:32rem}
+button{font:inherit;background:#0284c7;color:#fff;border:0;border-radius:6px;
+padding:12px 22px;cursor:pointer}</style>
+<main><h1>${title}</h1><p>${body}</p>${extra}<p><a href="/">Back to Inocreal</a></p></main>`;
 
 /* ------------------------------------------------------------------ routes */
 
@@ -234,9 +298,10 @@ app.get(
 
 app.get(
   '/api/health',
+  healthLimiter,
   wrap(async (req, res) => {
     await db.query('SELECT 1');
-    res.json({ ok: true, mail: mailer.configured });
+    res.json({ ok: true, mail: mailer.configured, uploads: uploadsConfigured });
   })
 );
 
@@ -261,29 +326,39 @@ app.post(
   handleUpload,
   wrap(async (req, res) => {
     const { errors, value } = validateItem(req.body || {});
-    if (errors.length) return res.status(400).json({ error: errors[0], errors });
+    if (errors.length) {
+      await discardUpload(req.file);
+      return res.status(400).json({ error: errors[0], errors });
+    }
 
     const imageUrl = req.file ? req.file.path : null;
     const resolveToken = crypto.randomBytes(32).toString('hex');
 
-    const [result] = await db.query(
-      `INSERT INTO items (type, item_name, location, date_found_lost, time_found_lost,
+    let result;
+    try {
+      [result] = await db.query(
+        `INSERT INTO items (type, item_name, location, date_found_lost, time_found_lost,
          contact_info, unique_identifiers, image_url, latitude, longitude, resolve_token)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        value.type,
-        value.item_name,
-        value.location,
-        value.date_found_lost,
-        value.time_found_lost,
-        value.contact_info,
-        value.unique_identifiers,
-        imageUrl,
-        value.latitude,
-        value.longitude,
-        resolveToken
-      ]
-    );
+        [
+          value.type,
+          value.item_name,
+          value.location,
+          value.date_found_lost,
+          value.time_found_lost,
+          value.contact_info,
+          value.unique_identifiers,
+          imageUrl,
+          value.latitude,
+          value.longitude,
+          resolveToken
+        ]
+      );
+    } catch (err) {
+      // No row means nothing will ever point at the image either.
+      await discardUpload(req.file);
+      throw err;
+    }
 
     // Email is best-effort: a mail outage must not lose a report that is
     // already committed, but the response says plainly whether it went out.
@@ -348,14 +423,57 @@ app.post(
   })
 );
 
-/** Close a report. Authorised by the capability token emailed to the reporter. */
+const NOT_FOUND_PAGE = page('Page not found', 'That page does not exist.');
+const INVALID_LINK = page('Invalid link', 'That link is not valid.');
+const NOTHING_TO_CLOSE = page(
+  'Nothing to close',
+  'This report is already closed, or the link is not valid.'
+);
+
+const validToken = (value) => /^[a-f0-9]{64}$/.test(value);
+
+/**
+ * Confirmation page for the "mark as claimed" link emailed to the reporter.
+ *
+ * This is deliberately a read-only GET. Mail security gateways, link preview
+ * generators and browser prefetch all fetch URLs that arrive by email, and
+ * when the close lived on this GET every report closed itself the moment the
+ * confirmation mail was scanned - with no click from the reporter and no way
+ * back, since the token is single use. The write now sits behind the POST
+ * below, which a scanner will not submit.
+ */
 app.get(
+  '/api/items/:id/resolve',
+  readLimiter,
+  wrap(async (req, res) => {
+    const token = String(req.query.token || '');
+    if (!validId(req.params.id) || !validToken(token)) {
+      return res.status(400).type('html').send(INVALID_LINK);
+    }
+
+    // Both values are pattern-checked above, so neither can break out of the
+    // attribute it is written into.
+    res.type('html').send(
+      page(
+        'Close this report?',
+        'This marks the item as claimed and removes it from the public feed. It cannot be undone.',
+        `<form method="post" action="/api/items/${req.params.id}/resolve">
+  <input type="hidden" name="token" value="${token}">
+  <button type="submit">Yes, mark as claimed</button>
+</form>`
+      )
+    );
+  })
+);
+
+/** Close a report. Authorised by the capability token emailed to the reporter. */
+app.post(
   '/api/items/:id/resolve',
   writeLimiter,
   wrap(async (req, res) => {
-    const token = String(req.query.token || '');
-    if (!validId(req.params.id) || !/^[a-f0-9]{64}$/.test(token)) {
-      return res.status(400).type('html').send(page('Invalid link', 'That link is not valid.'));
+    const token = String((req.body || {}).token || '');
+    if (!validId(req.params.id) || !validToken(token)) {
+      return res.status(400).type('html').send(INVALID_LINK);
     }
 
     const [result] = await db.query(
@@ -365,10 +483,7 @@ app.get(
     );
 
     if (result.affectedRows === 0) {
-      return res
-        .status(404)
-        .type('html')
-        .send(page('Nothing to close', 'This report is already closed, or the link is not valid.'));
+      return res.status(404).type('html').send(NOTHING_TO_CLOSE);
     }
 
     res
@@ -386,14 +501,45 @@ app.get(
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
 
-// Last line of defence. Anything thrown anywhere above lands here and becomes
-// a generic 500 - internal messages are logged, never returned to the caller.
+// Only /api/* above answers an unknown path. Everything else fell through to
+// Express's built-in "Cannot GET /x" page - and vercel.json rewrites every
+// path to this function, so that bare default was what production served. A
+// real navigation gets the styled shell instead.
+//
+// Still a 404, deliberately: a soft 200 would have crawlers index every typo
+// as a real page.
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  // A fetch or curl asking for JSON should not receive an HTML body.
+  if (!req.accepts('html')) return next();
+  res.status(404).type('html').send(NOT_FOUND_PAGE);
+});
+
+// Errors thrown by the body parsers carry a 4xx status and an internal
+// message - raw V8 parser output, for instance - so the status alone is not
+// enough to decide a message is safe to echo. Route handlers send their own
+// worded responses, so anything that reaches this middleware was thrown and
+// gets a generic message chosen by status instead.
+const CLIENT_ERRORS = {
+  400: 'That request could not be read. Please check the form and try again.',
+  413: 'That request was too large.',
+  415: 'That content type is not supported.'
+};
+
+// Last line of defence. Anything thrown anywhere above lands here - internal
+// messages are logged, never returned to the caller.
 app.use((err, req, res, _next) => {
-  const status = err.status || 500;
-  console.error('[error]', { path: req.path, status, message: err.message, code: err.code });
+  const status = err.status || err.statusCode || 500;
+  console.error('[error]', {
+    path: req.path,
+    status,
+    type: err.type,
+    message: err.message,
+    code: err.code
+  });
   if (res.headersSent) return;
   res.status(status).json({
-    error: status === 500 ? 'Something went wrong on our end. Please try again.' : err.message
+    error: CLIENT_ERRORS[status] || 'Something went wrong on our end. Please try again.'
   });
 });
 

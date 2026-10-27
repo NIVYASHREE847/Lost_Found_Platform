@@ -6,16 +6,11 @@
  * Usage: npm run db:init
  */
 require('dotenv').config();
-const fs = require('fs');
-const path = require('path');
 const { db, host, sslEnabled } = require('../lib/db');
+const { schemaStatements } = require('../lib/schema');
 
 async function main() {
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'db', 'schema.sql'), 'utf8');
-  const statements = sql
-    .split(';')
-    .map((s) => s.replace(/^\s*--.*$/gm, '').trim())
-    .filter(Boolean);
+  const statements = schemaStatements();
 
   console.log(`Connecting to ${host} (ssl: ${sslEnabled ? 'on' : 'off'})`);
   for (const statement of statements) {
