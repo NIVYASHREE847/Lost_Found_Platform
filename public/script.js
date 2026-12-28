@@ -150,16 +150,19 @@
 
   /**
    * fetch() with a timeout, which it lacks, and one automatic retry when the
-   * connection drops or the server answers 502, 503 or 504. Repeating a POST
-   * is safe only because each one carries a request_key: the server recognises
-   * the second copy and returns the first result.
+   * connection drops or the server is unavailable. Repeating a POST is safe
+   * only because each one carries a request_key: the server recognises the
+   * second copy and returns the first result. A POST the server has answered
+   * with a refusal is left to the visitor, as each one uses up some of the few
+   * they are allowed.
    */
   async function request(url, options = {}, timeoutMs = 35000) {
+    const retryOn = options.method === 'POST' ? [504] : [502, 503, 504];
     for (let attempt = 1; ; attempt += 1) {
       const last = attempt === 2;
       try {
         const response = await fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
-        if (last || ![502, 503, 504].includes(response.status)) return response;
+        if (last || !retryOn.includes(response.status)) return response;
       } catch (err) {
         // Waiting through a second full timeout helps nobody.
         if (last || err.name === 'TimeoutError') throw err;

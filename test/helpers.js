@@ -47,10 +47,11 @@ function stub(path, exports) {
  * upload-cleanup paths can be exercised without a network round trip to
  * Cloudinary. Only used when a test asks for a file.
  */
-function fakeMulter(file) {
+function fakeMulter(file, uploadError) {
   const realMulter = require('multer');
   const fake = () => ({
     single: () => (req, res, next) => {
+      if (uploadError) return next(uploadError);
       req.file = { ...file };
       next();
     }
@@ -285,6 +286,7 @@ function makeApp({
   faults = [],
   failQuery = false,
   file = null,
+  uploadError = null,
   mail = 'ok',
   migrated = true
 } = {}) {
@@ -315,7 +317,7 @@ function makeApp({
 
   // Replace the dependency modules with fakes, then load a fresh copy of the
   // app so it binds to them.
-  const realMulter = file ? fakeMulter(file) : null;
+  const realMulter = file || uploadError ? fakeMulter(file, uploadError) : null;
   const realCloudinary = require('cloudinary');
 
   for (const p of [dbPath, storePath, mailPath, serverPath, multerPath, cloudinaryPath]) {

@@ -89,10 +89,8 @@ const limiter = (windowMs, max, message) =>
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: message },
-    // Our own outage must not use up a visitor's allowance: they are told to
-    // try again, and have to be able to.
-    skipFailedRequests: true,
-    requestWasSuccessful: (req, res) => res.statusCode < 500,
+    // Failed requests count too. By the time one fails its photo may already
+    // have been uploaded, so refunding them would leave uploads unlimited.
     // The suite deliberately drives the same endpoint many times in a row.
     // Gated on NODE_ENV so this can never be switched off in production.
     skip: () => process.env.NODE_ENV === 'test'
@@ -227,6 +225,10 @@ const handleUpload = (req, res, next) => {
       return res.status(400).json({ error: msg });
     }
     if (err instanceof UploadError) return res.status(400).json({ error: err.message });
+    // Cloudinary's own 400: the bytes are not the image they claim to be.
+    if (err.http_code === 400) {
+      return res.status(400).json({ error: 'That file could not be read as a photo.' });
+    }
     console.error('[upload] cloudinary failure', { message: err.message });
     return res.status(502).json({ error: 'Image upload failed. Please try again.' });
   });

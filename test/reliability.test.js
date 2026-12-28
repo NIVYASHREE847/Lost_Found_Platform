@@ -421,6 +421,31 @@ test('a wrong token shows nothing', async () => {
   assert.doesNotMatch(res.text, /owner@example\.com|Umbrella/);
 });
 
+/* ---------------------------------------------------------------- limits */
+
+test('failed reports count towards the rate limit', async () => {
+  // Refunding them let a broken image, or a dropped connection, upload to
+  // Cloudinary any number of times.
+  const broken = Object.assign(new Error('Invalid image file'), { http_code: 400 });
+  const outage = Object.assign(new Error('Server Error'), { http_code: 500 });
+  const { NODE_ENV } = process.env;
+  process.env.NODE_ENV = 'development'; // the limiters stand aside for 'test'
+  try {
+    for (const [uploadError, status] of [
+      [broken, 400],
+      [outage, 502]
+    ]) {
+      const { app } = makeApp({ uploadError });
+      for (let i = 0; i < 5; i += 1) {
+        await request(app).post('/api/items').send(item).expect(status);
+      }
+      await request(app).post('/api/items').send(item).expect(429);
+    }
+  } finally {
+    process.env.NODE_ENV = NODE_ENV;
+  }
+});
+
 /* ---------------------------------------------------------------- health */
 
 test('health is 503 when the database is down or not migrated', async () => {
