@@ -1,24 +1,23 @@
 #!/usr/bin/env node
 /**
- * Creates (or updates) the schema on TiDB Serverless.
- * Reads db/schema.sql so there is exactly one place the schema is defined.
+ * Creates or updates the database: db/schema.sql, then db/migrations/*.sql.
+ * Safe to re-run. Run it before deploying code that comes with a migration.
  *
  * Usage: npm run db:init
  */
 require('dotenv').config();
-const { db, host, sslEnabled } = require('../lib/db');
-const { schemaStatements } = require('../lib/schema');
+const { connect, host, sslEnabled } = require('../lib/db');
+const { migrate } = require('../lib/migrate');
 
 async function main() {
-  const statements = schemaStatements();
-
   console.log(`Connecting to ${host} (ssl: ${sslEnabled ? 'on' : 'off'})`);
-  for (const statement of statements) {
-    const label = statement.slice(0, 60).replace(/\s+/g, ' ');
-    await db.query(statement);
-    console.log(`  ok  ${label}...`);
+  const conn = await connect();
+  try {
+    const applied = await migrate(conn, (line) => console.log(`  ${line}`));
+    console.log(applied.length ? `Applied ${applied.length} migration(s).` : 'Nothing to apply.');
+  } finally {
+    await conn.end();
   }
-  console.log(`Schema applied: ${statements.length} statement(s).`);
 }
 
 main()

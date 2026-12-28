@@ -134,6 +134,40 @@
     el.className = 'form-status' + (kind ? ` is-${kind}` : '');
   }
 
+  /* ---------------------------------------------------- requests + retries */
+
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** A v4 UUID. randomUUID() is missing on plain http, such as a LAN address. */
+  function newRequestKey() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+    return hex.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  }
+
+  /**
+   * fetch() with a timeout, which it lacks, and one automatic retry when the
+   * connection drops or the server answers 502, 503 or 504. Repeating a POST
+   * is safe only because each one carries a request_key: the server recognises
+   * the second copy and returns the first result.
+   */
+  async function request(url, options = {}, timeoutMs = 35000) {
+    for (let attempt = 1; ; attempt += 1) {
+      const last = attempt === 2;
+      try {
+        const response = await fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+        if (last || ![502, 503, 504].includes(response.status)) return response;
+      } catch (err) {
+        // Waiting through a second full timeout helps nobody.
+        if (last || err.name === 'TimeoutError') throw err;
+      }
+      await wait(1500);
+    }
+  }
+
   /* --------------------------------------------------------------- 4. feed */
 
   const itemsGrid = $('items-grid');
@@ -151,11 +185,18 @@
   let activeType = 'ALL';
   let isMapView = false;
 
+  // A calendar date has no time zone. Formatting it in the reader's own showed
+  // the previous day to anyone west of Greenwich.
   const formatDate = (v) => {
     const d = new Date(v);
     return Number.isNaN(d.getTime())
       ? String(v ?? '')
-      : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+      : d.toLocaleDateString(undefined, {
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+          timeZone: 'UTC'
+        });
   };
   const formatTime = (v) => (typeof v === 'string' ? v.slice(0, 5) : '');
 
@@ -391,7 +432,7 @@
   async function fetchItems() {
     showSkeletons();
     try {
-      const response = await fetch('/api/items');
+      const response = await request('/api/items', {}, 20000);
       // An error response is an object, not an array. Passing that straight
       // into the renderer used to throw and leave the feed silently blank.
       if (!response.ok) throw new Error('Feed responded ' + response.status);
@@ -507,6 +548,9 @@
   let pickerMap = null;
 
   function setPin(lat, lng) {
+    // Writing to a hidden input fires no event, so the form cannot tell that
+    // it is no longer the submission it was.
+    reportKey = null;
     $('latitude').value = lat;
     $('longitude').value = lng;
     if (pickerMap) pickerMap.setPin(lat, lng);
@@ -611,8 +655,33 @@
   const reportStatus = $('report-status');
   const reportSubmit = $('report-submit');
 
-  reportForm.addEventListener('input', (e) => clearInvalid(e.target));
-  reportForm.addEventListener('change', (e) => clearInvalid(e.target));
+  // Kept until the report is accepted, so pressing the button again after a
+  // lost connection repeats the same submission. Editing the form makes it a
+  // different one, which needs its own key.
+  let reportKey = null;
+
+  ['input', 'change'].forEach((type) =>
+    reportForm.addEventListener(type, (e) => {
+      clearInvalid(e.target);
+      reportKey = null;
+    })
+  );
+
+  /** The link is the only way back to a report, so it is never just a toast. */
+  function showManageLink(url) {
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'Open your private page';
+    reportStatus.append(
+      document.createElement('br'),
+      link,
+      document.createTextNode(
+        ' and save its address. It shows the messages you receive and closes the report. We cannot recover it for you.'
+      )
+    );
+  }
 
   reportForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -651,10 +720,10 @@
     setStatus(reportStatus, 'Posting…', 'pending');
 
     try {
-      const response = await fetch('/api/items', {
-        method: 'POST',
-        body: new FormData(reportForm)
-      });
+      reportKey = reportKey || newRequestKey();
+      const body = new FormData(reportForm);
+      body.set('request_key', reportKey);
+      const response = await request('/api/items', { method: 'POST', body });
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
@@ -662,6 +731,7 @@
         return;
       }
 
+      reportKey = null;
       reportForm.reset();
       fileDrop.classList.remove('has-file');
       fileName.textContent = 'Tap to take or choose a photo';
@@ -669,16 +739,19 @@
 
       setStatus(
         reportStatus,
-        data.confirmation_email_sent
-          ? 'Posted. Check your email for the confirmation and your private link to close it later.'
-          : 'Posted.',
+        data.confirmation_email_sent ? 'Posted. We also emailed you your private link.' : 'Posted.',
         'success'
       );
+      if (data.manage_url) showManageLink(data.manage_url);
       toast('Your item is now live.', 'success');
       fetchItems();
     } catch (err) {
       console.error('Report failed:', err);
-      setStatus(reportStatus, 'Network error. Please try again.', 'error');
+      setStatus(
+        reportStatus,
+        'We could not confirm that your report arrived. Press the button again: it will not be posted twice.',
+        'error'
+      );
     } finally {
       reportSubmit.disabled = false;
     }
@@ -694,6 +767,7 @@
   const claimContact = $('claim-contact');
   const startClaimBtn = $('start-claim');
   let lastFocused = null;
+  let claimKey = null; // as reportKey, for the message form
 
   function trapFocus(e) {
     if (e.key === 'Escape') {
@@ -752,6 +826,7 @@
     // the hidden id input has none - so it must run before the id is written,
     // not after, or the claim posts to /api/items//claim and 404s.
     claimForm.reset();
+    claimKey = null;
     $('claim-item-id').value = item.id;
 
     claimForm.hidden = true;
@@ -805,7 +880,10 @@
     else openFromHash();
   });
 
-  claimForm.addEventListener('input', (e) => clearInvalid(e.target));
+  claimForm.addEventListener('input', (e) => {
+    clearInvalid(e.target);
+    claimKey = null;
+  });
 
   claimForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -838,10 +916,11 @@
 
     try {
       const id = encodeURIComponent($('claim-item-id').value);
-      const response = await fetch('/api/items/' + id + '/claim', {
+      claimKey = claimKey || newRequestKey();
+      const response = await request('/api/items/' + id + '/claim', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message, claimant_contact: contact })
+        body: JSON.stringify({ message, claimant_contact: contact, request_key: claimKey })
       });
       const data = await response.json().catch(() => ({}));
 
@@ -850,12 +929,17 @@
         return;
       }
 
+      claimKey = null;
       setStatus(claimStatus, data.message, 'success');
-      toast('Your message is on its way.', 'success');
+      toast(data.delivered ? 'Your message was sent.' : 'Your message was saved.', 'success');
       setTimeout(closeItem, 2200);
     } catch (err) {
       console.error('Claim failed:', err);
-      setStatus(claimStatus, 'Network error. Please try again.', 'error');
+      setStatus(
+        claimStatus,
+        'We could not confirm that your message arrived. Send it again: it will not be delivered twice.',
+        'error'
+      );
     } finally {
       claimSubmit.disabled = false;
     }

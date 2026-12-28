@@ -162,7 +162,7 @@ test('an insert failure deletes the image too', async () => {
   const file = { path: 'https://res.cloudinary.com/x/b.jpg', filename: 'lost_found_platform/b' };
   const { app, state } = makeApp({ file, failQuery: true });
 
-  await request(app).post('/api/items').send(validItem).expect(500);
+  await request(app).post('/api/items').send(validItem).expect(503);
 
   assert.deepEqual(state.destroyed, ['lost_found_platform/b']);
 });
@@ -247,9 +247,13 @@ test('claimed items are hidden from the feed', async () => {
 
 test('a database failure returns a generic message, not internals', async () => {
   const { app } = makeApp({ failQuery: true });
-  const res = await request(app).get('/api/items').expect(500);
-  assert.ok(!/ECONNREFUSED/.test(JSON.stringify(res.body)), 'driver detail leaked to the client');
-  assert.match(res.body.error, /something went wrong/i);
+  const res = await request(app).get('/api/items').expect(503);
+  assert.ok(
+    !/ECONNREFUSED|internal detail/.test(JSON.stringify(res.body)),
+    'driver detail leaked to the client'
+  );
+  assert.match(res.body.error, /try again/i);
+  assert.ok(res.headers['retry-after'], 'nothing tells the client when to come back');
 });
 
 /* ------------------------------------------------------- claim + resolve */
@@ -307,11 +311,13 @@ test('a report is closed only by its own resolve token', async () => {
     .expect(200);
   assert.equal(state.items[0].status, 'CLAIMED');
 
-  // Replaying the same link must not resurrect or re-close it.
+  // Sending the form twice is a refresh or a retry, not a mistake: it gets the
+  // same answer and changes nothing.
   await request(app)
     .post('/api/items/1/resolve')
     .send({ token: 'a'.repeat(64) })
-    .expect(404);
+    .expect(200);
+  assert.equal(state.items[0].status, 'CLAIMED');
 });
 
 test('following the emailed resolve link does not close the report', async () => {

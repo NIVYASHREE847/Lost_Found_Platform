@@ -10,9 +10,12 @@ const multer = require('multer');
 const cloudinary = require('cloudinary').v2;
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
 
-const { db } = require('./lib/db');
-const { validateItem, validateClaim, validId } = require('./lib/validate');
+const { db, close: closeDb, DbUnavailableError, NO_SUCH_TABLE } = require('./lib/db');
+const { validateItem, validateClaim, validId, validRequestKey } = require('./lib/validate');
+const store = require('./lib/store');
 const mailer = require('./lib/mailer');
+const { createOutbox } = require('./lib/outbox');
+const { LATEST_MIGRATION } = require('./lib/migrate');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -86,6 +89,10 @@ const limiter = (windowMs, max, message) =>
     standardHeaders: true,
     legacyHeaders: false,
     message: { error: message },
+    // Our own outage must not use up a visitor's allowance: they are told to
+    // try again, and have to be able to.
+    skipFailedRequests: true,
+    requestWasSuccessful: (req, res) => res.statusCode < 500,
     // The suite deliberately drives the same endpoint many times in a row.
     // Gated on NODE_ENV so this can never be switched off in production.
     skip: () => process.env.NODE_ENV === 'test'
@@ -167,7 +174,9 @@ const upload = multer({
     params: {
       folder: 'lost_found_platform',
       allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
-      transformation: [{ width: 1600, height: 1600, crop: 'limit', quality: 'auto:good' }]
+      transformation: [{ width: 1600, height: 1600, crop: 'limit', quality: 'auto:good' }],
+      // Leaves room for the insert and the email inside Vercel's 30 seconds.
+      timeout: 12000
     }
   }),
   limits: { fileSize: MAX_UPLOAD_BYTES, files: 1, fields: 20 },
@@ -237,19 +246,15 @@ const PUBLIC_COLUMNS = `id, type, item_name, location, date_found_lost, time_fou
 // A known salt makes these hashes reversible: the whole IPv4 space is 2^32
 // values, which is minutes of brute force against a constant anyone can read
 // in this file, and the 32-hex truncation does not hide an input space that
-// small. db/schema.sql promises this column cannot re-identify anyone, so a
-// real secret is mandatory wherever that promise matters.
+// small. db/schema.sql promises this column cannot re-identify anyone, so
+// there is no default to fall back on.
+//
+// Random per process when unset. That keeps the promise - nobody knows the
+// salt - and only costs abuse tracking, since hashes stop correlating across
+// restarts. Refusing to start instead would take the whole site down over it.
 if (!process.env.IP_SALT) {
-  const message =
-    'IP_SALT is not set. Submitter hashes would be reversible against a published default.';
-  // Fail fast rather than warn: a warning in a serverless log goes unread,
-  // and every claim written under a bad salt stays compromised afterwards.
-  if (process.env.NODE_ENV === 'production') throw new Error(message);
-  console.warn(`[privacy] ${message} Using a random per-process salt.`);
+  console.error('[privacy] IP_SALT is not set. Using a random one; claims cannot be correlated.');
 }
-
-// Random per process when unset. Hashes then stop correlating across
-// restarts, which costs nothing in development and beats a known constant.
 const IP_SALT = process.env.IP_SALT || crypto.randomBytes(32).toString('hex');
 
 const hashIp = (ip) =>
@@ -259,7 +264,46 @@ const hashIp = (ip) =>
     .digest('hex')
     .slice(0, 32);
 
-const baseUrl = (req) => process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get('host')}`;
+// VERCEL_PROJECT_PRODUCTION_URL is set by Vercel itself, without a scheme.
+const configuredBaseUrl =
+  process.env.PUBLIC_BASE_URL ||
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL &&
+    `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+
+// Only for the reply to whoever sent the request: the Host header is theirs to
+// choose, so a link built from it must never reach anybody else.
+const baseUrl = (req) => configuredBaseUrl || `${req.protocol}://${req.get('host')}`;
+
+// Emailed links carry the recipient's private token, and the request that
+// triggers the email often comes from someone else. A claimant could send a
+// Host of their own and have the reporter click their token away. So these use
+// the configured address or, in production without one, are not sent: the email
+// stays queued until PUBLIC_BASE_URL is set.
+const emailBaseUrl =
+  configuredBaseUrl || (process.env.NODE_ENV === 'production' ? null : `http://localhost:${PORT}`);
+if (!emailBaseUrl) console.error('[mail] PUBLIC_BASE_URL is not set. Email is held in the queue.');
+
+/** The private page of one report. Whoever holds this link controls it. */
+const reportUrl = (base, id, token) =>
+  `${base.replace(/\/+$/, '')}/api/items/${id}/resolve?token=${token}`;
+
+const mailReady = mailer.configured && Boolean(emailBaseUrl);
+const outbox = createOutbox({
+  db,
+  mailer,
+  enabled: mailReady,
+  resolveUrl: (id, token) => reportUrl(emailBaseUrl, id, token)
+});
+
+/**
+ * The key identifying one form submission, or undefined if it is malformed.
+ * A client that sends none still gets one, so our own retries stay safe.
+ */
+const requestKey = (body) => {
+  if (body.request_key === undefined || body.request_key === '') return crypto.randomUUID();
+  return validRequestKey(body.request_key) ? String(body.request_key).toLowerCase() : undefined;
+};
+const BAD_REQUEST_KEY = { error: 'request_key must be a version 4 UUID' };
 
 const page = (title, body, extra = '') => `<!doctype html><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -267,6 +311,9 @@ const page = (title, body, extra = '') => `<!doctype html><meta charset="utf-8">
 <style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:grid;
 place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}
 a{color:#7dd3fc}main{max-width:32rem}
+ul{list-style:none;padding:0;text-align:left}
+li{border:1px solid #334155;border-radius:6px;padding:12px 16px;margin:12px 0;
+overflow-wrap:anywhere}li p{margin:0 0 8px}small{color:#94a3b8}
 button{font:inherit;background:#0284c7;color:#fff;border:0;border-radius:6px;
 padding:12px 22px;cursor:pointer}</style>
 <main><h1>${title}</h1><p>${body}</p>${extra}<p><a href="/">Back to Inocreal</a></p></main>`;
@@ -300,8 +347,26 @@ app.get(
   '/api/health',
   healthLimiter,
   wrap(async (req, res) => {
-    await db.query('SELECT 1');
-    res.json({ ok: true, mail: mailer.configured, uploads: uploadsConfigured });
+    // Reads the migration record rather than SELECT 1: a database that answers
+    // but lacks the tables this build needs is just as broken for a visitor.
+    let database = true;
+    let schema = false;
+    try {
+      const [rows] = await db.query('SELECT version FROM schema_migrations WHERE version = ?', [
+        LATEST_MIGRATION
+      ]);
+      schema = rows.length > 0;
+    } catch (err) {
+      if (err.errno !== NO_SUCH_TABLE) {
+        database = false;
+        console.error('[health] database check failed', { code: err.code, message: err.message });
+      }
+    }
+    const ok = database && schema;
+    res.set('Cache-Control', 'no-store');
+    res
+      .status(ok ? 200 : 503)
+      .json({ ok, database, schema, mail: mailReady, uploads: uploadsConfigured });
   })
 );
 
@@ -331,49 +396,45 @@ app.post(
       return res.status(400).json({ error: errors[0], errors });
     }
 
-    const imageUrl = req.file ? req.file.path : null;
-    const resolveToken = crypto.randomBytes(32).toString('hex');
-
-    let result;
-    try {
-      [result] = await db.query(
-        `INSERT INTO items (type, item_name, location, date_found_lost, time_found_lost,
-         contact_info, unique_identifiers, image_url, latitude, longitude, resolve_token)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          value.type,
-          value.item_name,
-          value.location,
-          value.date_found_lost,
-          value.time_found_lost,
-          value.contact_info,
-          value.unique_identifiers,
-          imageUrl,
-          value.latitude,
-          value.longitude,
-          resolveToken
-        ]
-      );
-    } catch (err) {
-      // No row means nothing will ever point at the image either.
+    const key = requestKey(req.body || {});
+    if (!key) {
       await discardUpload(req.file);
+      return res.status(400).json(BAD_REQUEST_KEY);
+    }
+
+    const imageUrl = req.file ? req.file.path : null;
+    let item;
+    try {
+      item = await store.createItem(db, {
+        value,
+        imageUrl,
+        requestKey: key,
+        resolveToken: crypto.randomBytes(32).toString('hex')
+      });
+    } catch (err) {
+      // No row means nothing will ever point at the image either. If the
+      // outcome is unknown the row may well exist, and an orphaned image is
+      // cheaper than a live report whose photo was deleted.
+      if (!err.uncertain) await discardUpload(req.file);
       throw err;
     }
+    // A replayed submission uploaded its photo a second time.
+    if (item.imageUrl !== imageUrl) await discardUpload(req.file);
 
-    // Email is best-effort: a mail outage must not lose a report that is
-    // already committed, but the response says plainly whether it went out.
-    let emailed = false;
-    if (value.contact_kind === 'email') {
-      const resolveUrl = `${baseUrl(req)}/api/items/${result.insertId}/resolve?token=${resolveToken}`;
-      const mail = mailer.reportConfirmation(value, resolveUrl);
-      emailed = (await mailer.send({ to: value.contact_info, ...mail })).sent;
-    }
+    const sent = await outbox.sendFor({ itemId: item.id });
 
-    res.status(201).json({
-      message: 'Item reported successfully',
-      id: result.insertId,
-      confirmation_email_sent: emailed
-    });
+    res
+      .status(201)
+      .set('Cache-Control', 'no-store')
+      .json({
+        message: 'Item reported successfully',
+        id: item.id,
+        confirmation_email_sent: sent.has('REPORT_CONFIRMATION'),
+        // Shown to the person who just posted, and to nobody else. Email was
+        // once the only way to get it, so a report made with a phone number,
+        // or during a mail outage, could never be closed.
+        manage_url: reportUrl(baseUrl(req), item.id, item.resolveToken)
+      });
   })
 );
 
@@ -390,34 +451,27 @@ app.post(
     const { errors, value } = validateClaim(req.body || {});
     if (errors.length) return res.status(400).json({ error: errors[0], errors });
 
-    const [rows] = await db.query(
-      'SELECT id, type, item_name, location, contact_info, status FROM items WHERE id = ?',
-      [req.params.id]
-    );
-    const item = rows[0];
-    if (!item) return res.status(404).json({ error: 'Item not found' });
-    if (item.status === 'CLAIMED') {
+    const key = requestKey(req.body || {});
+    if (!key) return res.status(400).json(BAD_REQUEST_KEY);
+
+    const claim = await store.createClaim(db, {
+      itemId: req.params.id,
+      value,
+      requestKey: key,
+      submitterHash: hashIp(req.ip)
+    });
+    if (claim.outcome === 'not_found') return res.status(404).json({ error: 'Item not found' });
+    if (claim.outcome === 'closed') {
       return res.status(409).json({ error: 'This item is already closed.' });
     }
 
-    await db.query(
-      'INSERT INTO claims (item_id, claimant_contact, message, submitter_hash) VALUES (?, ?, ?, ?)',
-      [item.id, value.claimant_contact, value.message, hashIp(req.ip)]
-    );
-
-    let delivered = false;
-    if (item.contact_info.includes('@')) {
-      const mail = mailer.claimNotification(item, value);
-      delivered = (await mailer.send({ to: item.contact_info, ...mail })).sent;
-    }
-    if (value.claimant_kind === 'email') {
-      await mailer.send({ to: value.claimant_contact, ...mailer.claimReceipt(item) });
-    }
+    const sent = await outbox.sendFor({ itemId: Number(req.params.id), claimId: claim.id });
+    const delivered = sent.has('CLAIM_NOTIFICATION');
 
     res.status(201).json({
       message: delivered
         ? 'Your message was sent to the person who reported this item.'
-        : 'Your claim was recorded. We will pass it on as soon as we can reach them.',
+        : 'Your message was saved. The person who reported this item can read it on their private page.',
       delivered
     });
   })
@@ -425,15 +479,31 @@ app.post(
 
 const NOT_FOUND_PAGE = page('Page not found', 'That page does not exist.');
 const INVALID_LINK = page('Invalid link', 'That link is not valid.');
-const NOTHING_TO_CLOSE = page(
-  'Nothing to close',
-  'This report is already closed, or the link is not valid.'
+const NO_SUCH_REPORT = page('Report not found', 'That link does not match any report.');
+const REPORT_CLOSED = page(
+  'Report closed',
+  'Thanks - this item is now marked as claimed and has been removed from the public feed.'
 );
 
 const validToken = (value) => /^[a-f0-9]{64}$/.test(value);
 
+const claimList = (claims) => {
+  if (!claims.length) return '<p>No messages yet.</p>';
+  const entries = claims.map(
+    (claim) => `<li><p>${mailer.esc(claim.message)}</p>
+<small>Reply to: ${mailer.esc(claim.claimant_contact)} &middot; ${mailer.esc(
+      new Date(claim.created_at).toISOString().slice(0, 10)
+    )}</small></li>`
+  );
+  return `<h2>Messages</h2><ul>${entries.join('')}</ul>
+<p><small>We do not verify claimants. Ask for proof of ownership before handing anything over,
+and meet in a public place.</small></p>`;
+};
+
 /**
- * Confirmation page for the "mark as claimed" link emailed to the reporter.
+ * The reporter's private page: messages received, and the button that closes
+ * the report. For someone who left a phone number this is the only place the
+ * messages appear, as there is no address to forward them to.
  *
  * This is deliberately a read-only GET. Mail security gateways, link preview
  * generators and browser prefetch all fetch URLs that arrive by email, and
@@ -451,18 +521,33 @@ app.get(
       return res.status(400).type('html').send(INVALID_LINK);
     }
 
+    // The address is a credential and the page holds claimants' contact
+    // details. Helmet already sends Referrer-Policy: no-referrer.
+    res.set('Cache-Control', 'no-store');
+
+    const report = await store.getReport(db, req.params.id, token);
+    if (!report) return res.status(404).type('html').send(NO_SUCH_REPORT);
+
     // Both values are pattern-checked above, so neither can break out of the
     // attribute it is written into.
-    res.type('html').send(
-      page(
-        'Close this report?',
-        'This marks the item as claimed and removes it from the public feed. It cannot be undone.',
-        `<form method="post" action="/api/items/${req.params.id}/resolve">
+    const closeForm = `<h2>Close this report?</h2>
+<p>This marks the item as claimed and removes it from the public feed. It cannot be undone.</p>
+<form method="post" action="/api/items/${req.params.id}/resolve">
   <input type="hidden" name="token" value="${token}">
   <button type="submit">Yes, mark as claimed</button>
-</form>`
-      )
-    );
+</form>`;
+    const open = report.item.status === 'OPEN';
+    res
+      .type('html')
+      .send(
+        page(
+          mailer.esc(report.item.item_name),
+          open
+            ? 'Your report is live. Keep this link private: anyone who has it can read these messages.'
+            : 'This report is closed.',
+          claimList(report.claims) + (open ? closeForm : '')
+        )
+      );
   })
 );
 
@@ -476,24 +561,36 @@ app.post(
       return res.status(400).type('html').send(INVALID_LINK);
     }
 
-    const [result] = await db.query(
-      `UPDATE items SET status = 'CLAIMED', resolved_at = CURRENT_TIMESTAMP
-       WHERE id = ? AND resolve_token = ? AND status = 'OPEN'`,
-      [req.params.id, token]
-    );
+    const outcome = await store.closeReport(db, req.params.id, token);
+    if (outcome === 'not_found') return res.status(404).type('html').send(NO_SUCH_REPORT);
+    res.type('html').send(REPORT_CLOSED);
+  })
+);
 
-    if (result.affectedRows === 0) {
-      return res.status(404).type('html').send(NOTHING_TO_CLOSE);
+/* -------------------------------------------------------------- scheduled */
+
+/** Compared as digests, so neither content nor length shows in the timing. */
+const sameSecret = (a, b) => {
+  const digest = (value) => crypto.createHash('sha256').update(String(value)).digest();
+  return crypto.timingSafeEqual(digest(a), digest(b));
+};
+
+/**
+ * Sends email that could not go out with the request that caused it. Called by
+ * Vercel Cron (see vercel.json), which authenticates with CRON_SECRET.
+ */
+app.get(
+  '/api/cron/outbox',
+  healthLimiter,
+  wrap(async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!process.env.CRON_SECRET) {
+      return res.status(503).json({ error: 'CRON_SECRET is not configured.' });
     }
-
-    res
-      .type('html')
-      .send(
-        page(
-          'Report closed',
-          'Thanks - this item is now marked as claimed and has been removed from the public feed.'
-        )
-      );
+    if (!sameSecret(req.get('authorization') || '', `Bearer ${process.env.CRON_SECRET}`)) {
+      return res.status(401).json({ error: 'Unauthorized' });
+    }
+    res.json(await outbox.drain());
   })
 );
 
@@ -522,6 +619,7 @@ app.use((req, res, next) => {
 // gets a generic message chosen by status instead.
 const CLIENT_ERRORS = {
   400: 'That request could not be read. Please check the form and try again.',
+  409: 'That form was already sent with different details. Please reload the page and try again.',
   413: 'That request was too large.',
   415: 'That content type is not supported.'
 };
@@ -538,6 +636,11 @@ app.use((err, req, res, _next) => {
     code: err.code
   });
   if (res.headersSent) return;
+  if (err instanceof DbUnavailableError) {
+    return res.status(503).set('Retry-After', '5').json({
+      error: 'We are having trouble reaching our database. Please try again in a moment.'
+    });
+  }
   res.status(status).json({
     error: CLIENT_ERRORS[status] || 'Something went wrong on our end. Please try again.'
   });
@@ -548,7 +651,29 @@ process.on('unhandledRejection', (reason) => console.error('[fatal] unhandled re
 process.on('uncaughtException', (err) => console.error('[fatal] uncaught exception', err));
 
 if (require.main === module) {
-  app.listen(PORT, () => console.log(`Server running on http://localhost:${PORT}`));
+  // Express 5 passes a failed listen to this same callback. Ignoring it printed
+  // "Server running" for a server that had not started.
+  const server = app.listen(PORT, (err) => {
+    if (err) {
+      console.error(`Could not listen on port ${PORT}: ${err.message}`);
+      process.exit(1);
+    }
+    console.log(`Server running on http://localhost:${PORT}`);
+  });
+
+  // No cron here, so a long-running server retries unsent email itself.
+  const retryMail = setInterval(() => {
+    outbox.drain().catch((err) => console.error('[outbox] drain failed', { message: err.message }));
+  }, 5 * 60000);
+
+  // Let requests in flight finish, then hang up on the database properly.
+  const shutdown = () => {
+    clearInterval(retryMail);
+    server.close(() => closeDb().finally(() => process.exit(0)));
+    setTimeout(() => process.exit(1), 10000).unref();
+  };
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
 }
 
 module.exports = app;

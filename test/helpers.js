@@ -1,7 +1,10 @@
 /**
- * Boots the real Express app against an in-memory fake of lib/db, so the
- * smoke tests exercise routing, validation, privacy and error handling
- * without needing a live TiDB cluster or sending real email.
+ * Boots the real Express app against an in-memory fake of a mysql2 pool, so
+ * the suite needs no live TiDB cluster and sends no real email.
+ *
+ * The fake sits under lib/db rather than in place of it: the retry, timeout
+ * and transaction code is what runs in production. It understands only the
+ * statements the app sends. Whether TiDB accepts them is test/live's job.
  */
 // The rate limiters in server.js skip themselves when NODE_ENV is 'test', and
 // the suite deliberately drives the same endpoint many times in a row. Setting
@@ -19,7 +22,13 @@ process.env.CLOUDINARY_API_SECRET = process.env.CLOUDINARY_API_SECRET || 'test-s
 
 const Module = require('module');
 
+// server.js loads .env. A developer's real credentials have no place in a test
+// run, and would undo any variable a test deliberately unsets.
+require('dotenv').config = () => ({ parsed: {} });
+
 const dbPath = require.resolve('../lib/db');
+const realDb = require('../lib/db');
+const storePath = require.resolve('../lib/store');
 const mailPath = require.resolve('../lib/mailer');
 const serverPath = require.resolve('../server');
 const multerPath = require.resolve('multer');
@@ -50,7 +59,235 @@ function fakeMulter(file) {
   return fake;
 }
 
-function makeApp({ items = [], failQuery = false, file = null } = {}) {
+const columnsOf = (text) =>
+  text
+    .replace(/^SELECT /, '')
+    .replace(/ FROM .*$/, '')
+    .split(',')
+    .map((c) => c.trim());
+
+// Projects exactly the columns the SELECT asks for. Returning whole rows would
+// make the "feed hides contact_info" test pass whatever the real query does.
+const project = (rows, text) =>
+  rows.map((row) => Object.fromEntries(columnsOf(text).map((c) => [c, row[c]])));
+
+const duplicate = () =>
+  Object.assign(new Error('Duplicate entry'), { code: 'ER_DUP_ENTRY', errno: 1062 });
+
+/** Run one statement against `state`. */
+function execute(state, text, params) {
+  const { items, claims, outbox } = state;
+  const isDue = (r) =>
+    !r.sent_at &&
+    r.attempts < 8 &&
+    r.next_attempt_at <= Date.now() &&
+    (!r.lease_until || r.lease_until < Date.now());
+
+  if (/^SELECT version FROM schema_migrations/.test(text)) {
+    if (!state.migrated) {
+      throw Object.assign(new Error('no such table'), { code: 'ER_NO_SUCH_TABLE', errno: 1146 });
+    }
+    return [{ version: params[0] }];
+  }
+  if (/FROM items WHERE status = 'OPEN'/.test(text)) {
+    return project(
+      items.filter((i) => i.status === 'OPEN'),
+      text
+    );
+  }
+  if (/FROM items WHERE request_key = \?/.test(text)) {
+    return project(
+      items.filter((i) => i.request_key === params[0]),
+      text
+    );
+  }
+  if (/FROM items WHERE id = \? AND resolve_token = \?/.test(text)) {
+    return project(
+      items.filter((i) => i.id === Number(params[0]) && i.resolve_token === params[1]),
+      text
+    );
+  }
+  if (/FROM items WHERE id = \? FOR UPDATE/.test(text)) {
+    return project(
+      items.filter((i) => i.id === Number(params[0])),
+      text
+    );
+  }
+  if (/^INSERT INTO items/.test(text)) {
+    const names = /\(([^)]+)\)/.exec(text)[1].split(',');
+    const row = Object.fromEntries(names.map((name, i) => [name.trim(), params[i]]));
+    if (items.some((i) => i.request_key === row.request_key)) throw duplicate();
+    const id = items.length + 1;
+    items.push({ ...row, id, status: 'OPEN', created_at: new Date().toISOString() });
+    return { insertId: id };
+  }
+  if (/^UPDATE items SET status = 'CLAIMED'/.test(text)) {
+    const item = items.find(
+      (i) => i.id === Number(params[0]) && i.resolve_token === params[1] && i.status === 'OPEN'
+    );
+    if (item) item.status = 'CLAIMED';
+    return { affectedRows: item ? 1 : 0 };
+  }
+  if (/FROM claims WHERE request_key = \?/.test(text)) {
+    return project(
+      claims.filter((c) => c.request_key === params[0]),
+      text
+    );
+  }
+  if (/FROM claims WHERE item_id = \?/.test(text)) {
+    return project(
+      claims.filter((c) => c.item_id === params[0]),
+      text
+    );
+  }
+  if (/^INSERT INTO claims/.test(text)) {
+    const [item_id, claimant_contact, message, submitter_hash, request_key] = params;
+    if (claims.some((c) => c.request_key === request_key)) throw duplicate();
+    const id = claims.length + 1;
+    claims.push({
+      id,
+      item_id,
+      claimant_contact,
+      message,
+      submitter_hash,
+      request_key,
+      created_at: new Date()
+    });
+    return { insertId: id };
+  }
+  if (/^INSERT INTO email_outbox/.test(text)) {
+    const [kind, item_id, claim_id] = params;
+    outbox.push({
+      id: outbox.length + 1,
+      kind,
+      item_id,
+      claim_id,
+      attempts: 0,
+      next_attempt_at: 0,
+      lease_token: null,
+      lease_until: null,
+      sent_at: null
+    });
+    return { insertId: outbox.length };
+  }
+  if (/^SELECT o\.id/.test(text)) {
+    const match = /WHERE o\.id = \?/.test(text)
+      ? (r) => r.id === params[0]
+      : /WHERE o\.claim_id = \?/.test(text)
+        ? (r) => r.claim_id === params[0]
+        : (r) => r.item_id === params[0] && r.claim_id === null;
+    return outbox.filter(match).map((r) => ({
+      ...items.find((i) => i.id === r.item_id),
+      ...claims.find((c) => c.id === r.claim_id),
+      ...r
+    }));
+  }
+  if (/^SELECT id FROM email_outbox/.test(text))
+    return outbox.filter(isDue).map(({ id }) => ({ id }));
+  if (/^UPDATE email_outbox SET lease_token/.test(text)) {
+    const row = outbox.find((r) => r.id === params[1] && (r.lease_token === params[2] || isDue(r)));
+    if (row) {
+      row.lease_token = params[0];
+      row.lease_until = Date.now() + 60000;
+      row.attempts += 1;
+    }
+    return { affectedRows: row ? 1 : 0 };
+  }
+  if (/^UPDATE email_outbox SET sent_at/.test(text)) {
+    const row = outbox.find((r) => r.id === params[0] && r.lease_token === params[1]);
+    if (row) Object.assign(row, { sent_at: new Date(), lease_until: null });
+    return { affectedRows: row ? 1 : 0 };
+  }
+  if (/^UPDATE email_outbox SET lease_until = NULL/.test(text)) {
+    const [last_error, minutes, id, lease] = params;
+    const row = outbox.find((r) => r.id === id && r.lease_token === lease);
+    if (row) {
+      const next_attempt_at = Date.now() + minutes * 60000;
+      Object.assign(row, { last_error, next_attempt_at, lease_until: null });
+    }
+    return { affectedRows: row ? 1 : 0 };
+  }
+  throw new Error('Unhandled SQL in test fake: ' + text.slice(0, 80));
+}
+
+const TABLES = ['items', 'claims', 'outbox'];
+
+/**
+ * A stand-in for a mysql2 promise pool.
+ *
+ * `state.faults` breaks statements on purpose. Each entry fails the next
+ * `times` statements matching `match` with `code` or `errno`. With `after` the
+ * statement takes effect first and only its reply is lost, which is the case
+ * that makes careless retries create duplicates. `then` is the next fault to
+ * arm once this one has fired. `hang` never answers at all.
+ */
+function fakePool(state) {
+  const connect = () => {
+    let snapshot = null;
+    const rollback = () => {
+      if (snapshot) Object.assign(state, snapshot);
+      snapshot = null;
+    };
+    const apply = (text, params) => {
+      if (text === 'START TRANSACTION') {
+        snapshot = structuredClone(Object.fromEntries(TABLES.map((t) => [t, state[t]])));
+        return {};
+      }
+      if (text === 'COMMIT') {
+        snapshot = null;
+        return {};
+      }
+      if (text === 'ROLLBACK') {
+        rollback();
+        return {};
+      }
+      return execute(state, text, params);
+    };
+    return {
+      async query(sql, params = []) {
+        const text = sql.replace(/\s+/g, ' ').trim();
+        state.log.push(text);
+        const fault = state.faults.find((f) => f.times > 0 && f.match.test(text));
+        if (fault) {
+          fault.times -= 1;
+          if (fault.after) apply(text, params);
+          if (fault.then) state.faults.push({ times: 1, ...fault.then });
+          if (fault.hang) return new Promise(() => {});
+          throw Object.assign(new Error('deep internal detail'), {
+            code: fault.code,
+            errno: fault.errno,
+            fatal: fault.fatal
+          });
+        }
+        return [apply(text, params)];
+      },
+      release() {
+        if (snapshot) throw new Error('a connection was released with a transaction open');
+        state.released += 1;
+      },
+      destroy() {
+        rollback(); // what the server does when a client disappears
+        state.destroyed_connections += 1;
+      }
+    };
+  };
+  return { getConnection: async () => connect() };
+}
+
+/**
+ * @param {object} [options]
+ * @param {object[]} [options.items] reports that already exist
+ * @param {object[]} [options.faults] see fakePool
+ * @param {'ok'|'fail'|'off'} [options.mail] how the mail server behaves
+ */
+function makeApp({
+  items = [],
+  faults = [],
+  failQuery = false,
+  file = null,
+  mail = 'ok',
+  migrated = true
+} = {}) {
   const state = {
     items: items.map((it, i) => ({
       id: i + 1,
@@ -63,73 +300,17 @@ function makeApp({ items = [], failQuery = false, file = null } = {}) {
       ...it
     })),
     claims: [],
+    outbox: [],
     sent: [],
-    destroyed: []
-  };
-
-  const query = async (sql, params = []) => {
-    if (failQuery)
-      throw Object.assign(new Error('ECONNREFUSED deep internal detail'), { code: 'ECONNREFUSED' });
-    const text = String(sql).replace(/\s+/g, ' ');
-
-    if (/^SELECT 1/.test(text)) return [[{ 1: 1 }]];
-
-    if (/FROM items WHERE status = 'OPEN'/.test(text)) {
-      // Project exactly the columns the SELECT asks for. Returning whole rows
-      // here would make the "feed hides contact_info" test pass no matter what
-      // the real query does.
-      const columns = text
-        .replace(/^SELECT /, '')
-        .replace(/ FROM items.*$/, '')
-        .split(',')
-        .map((c) => c.trim());
-      return [
-        state.items
-          .filter((i) => i.status === 'OPEN')
-          .map((row) => Object.fromEntries(columns.map((c) => [c, row[c]])))
-      ];
-    }
-    if (/FROM items WHERE id = \?/.test(text)) {
-      return [state.items.filter((i) => i.id === Number(params[0]))];
-    }
-    if (/^INSERT INTO items/.test(text)) {
-      const id = state.items.length + 1;
-      state.items.push({
-        id,
-        type: params[0],
-        item_name: params[1],
-        location: params[2],
-        date_found_lost: params[3],
-        time_found_lost: params[4],
-        contact_info: params[5],
-        unique_identifiers: params[6],
-        image_url: params[7],
-        latitude: params[8],
-        longitude: params[9],
-        resolve_token: params[10],
-        status: 'OPEN',
-        created_at: new Date().toISOString()
-      });
-      return [{ insertId: id }];
-    }
-    if (/^INSERT INTO claims/.test(text)) {
-      state.claims.push({
-        item_id: params[0],
-        claimant_contact: params[1],
-        message: params[2],
-        submitter_hash: params[3]
-      });
-      return [{ insertId: state.claims.length }];
-    }
-    if (/^UPDATE items SET status = 'CLAIMED'/.test(text)) {
-      const item = state.items.find(
-        (i) => i.id === Number(params[0]) && i.resolve_token === params[1] && i.status === 'OPEN'
-      );
-      if (item) item.status = 'CLAIMED';
-      return [{ affectedRows: item ? 1 : 0 }];
-    }
-    if (/^DELETE FROM/.test(text)) return [{ affectedRows: 0 }];
-    throw new Error('Unhandled SQL in test fake: ' + text.slice(0, 80));
+    destroyed: [],
+    log: [],
+    released: 0,
+    destroyed_connections: 0,
+    migrated,
+    mail,
+    faults: failQuery
+      ? [{ match: /./, code: 'ECONNREFUSED', times: Infinity }]
+      : faults.map((f) => ({ times: 1, ...f }))
   };
 
   // Replace the dependency modules with fakes, then load a fresh copy of the
@@ -137,17 +318,20 @@ function makeApp({ items = [], failQuery = false, file = null } = {}) {
   const realMulter = file ? fakeMulter(file) : null;
   const realCloudinary = require('cloudinary');
 
-  for (const p of [dbPath, mailPath, serverPath, multerPath, cloudinaryPath]) {
+  for (const p of [dbPath, storePath, mailPath, serverPath, multerPath, cloudinaryPath]) {
     delete require.cache[p];
   }
 
-  stub(dbPath, { db: { query }, sslEnabled: true, host: 'test' });
+  // Real wrapper, fake pool. The short times only keep the suite quick.
+  const db = realDb.createDb(fakePool(state), { baseDelayMs: 1, queryTimeoutMs: 200 });
+  stub(dbPath, { ...realDb, db });
 
   const realMailer = require('../lib/mailer');
   stub(mailPath, {
     ...realMailer,
-    configured: true,
+    configured: mail !== 'off',
     send: async (msg) => {
+      if (state.mail !== 'ok') return { sent: false, reason: 'send_failed' };
       state.sent.push(msg);
       return { sent: true, id: 'test' };
     }
@@ -172,7 +356,7 @@ function makeApp({ items = [], failQuery = false, file = null } = {}) {
   if (realMulter) stub(multerPath, realMulter);
 
   const app = require('../server');
-  return { app, state };
+  return { app, state, db };
 }
 
 module.exports = { makeApp };

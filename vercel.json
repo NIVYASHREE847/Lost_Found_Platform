@@ -6,6 +6,7 @@
       "memory": 1024
     }
   },
+  "crons": [{ "path": "/api/cron/outbox", "schedule": "0 4 * * *" }],
   "rewrites": [
     {
       "source": "/api/(.*)",

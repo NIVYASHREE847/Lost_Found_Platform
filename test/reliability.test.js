@@ -1,0 +1,450 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const request = require('supertest');
+const { makeApp } = require('./helpers');
+const { createDb, DbUnavailableError } = require('../lib/db');
+
+const item = {
+  type: 'FOUND',
+  item_name: 'Blue Umbrella',
+  location: 'Central Park',
+  date_found_lost: '2026-09-01',
+  time_found_lost: '14:30:00',
+  contact_info: 'finder@example.com',
+  unique_identifiers: 'Bent spoke'
+};
+const claim = {
+  message: 'It has my initials scratched inside the handle.',
+  claimant_contact: 'owner@example.com'
+};
+const photo = (name) => ({
+  path: `https://res.cloudinary.com/x/${name}.jpg`,
+  filename: `lost_found_platform/${name}`
+});
+const pathOf = (url) => new URL(url).pathname + new URL(url).search;
+
+/* --------------------------------------------------------------- retries */
+
+test('a dropped connection is retried without the visitor noticing', async () => {
+  const { app, state } = makeApp({
+    items: [item],
+    faults: [{ match: /FROM items/, code: 'PROTOCOL_CONNECTION_LOST' }]
+  });
+  const res = await request(app).get('/api/items').expect(200);
+  assert.equal(res.body.length, 1);
+  assert.equal(state.destroyed_connections, 1, 'the dead connection went back to the pool');
+});
+
+test('a socket found dead before the query is sent is replaced', async () => {
+  for (const fault of [{ code: 'ERR_STREAM_DESTROYED' }, { fatal: true }]) {
+    const { app, state } = makeApp({ items: [item], faults: [{ match: /FROM items/, ...fault }] });
+    await request(app).get('/api/items').expect(200);
+    assert.equal(state.destroyed_connections, 1);
+  }
+});
+
+test('a refused login is not retried', async () => {
+  const { app, state } = makeApp({
+    faults: [{ match: /FROM items/, errno: 1045, fatal: true, times: Infinity }]
+  });
+  await request(app).get('/api/items').expect(500);
+  assert.equal(state.log.length, 1);
+});
+
+test('a timed-out connection is closed, not reused', async () => {
+  const { app, state } = makeApp({
+    items: [item],
+    faults: [{ match: /FROM items/, code: 'PROTOCOL_SEQUENCE_TIMEOUT' }]
+  });
+  await request(app).get('/api/items').expect(200);
+  assert.equal(state.destroyed_connections, 1);
+});
+
+test('a query that never answers is abandoned', async () => {
+  const { app, state } = makeApp({ items: [item], faults: [{ match: /FROM items/, hang: true }] });
+  await request(app).get('/api/items').expect(200);
+  assert.equal(state.destroyed_connections, 1);
+});
+
+test('a mistake in a query is not retried', async () => {
+  const { app, state } = makeApp({
+    faults: [{ match: /FROM items/, errno: 1064, code: 'ER_PARSE_ERROR', times: Infinity }]
+  });
+  await request(app).get('/api/items').expect(500);
+  assert.equal(state.log.length, 1);
+});
+
+test('a write conflict repeats the whole transaction', async () => {
+  const { app, state } = makeApp({
+    faults: [{ match: /^INSERT INTO items/, errno: 9007, then: { match: /^COMMIT/, errno: 8022 } }]
+  });
+  await request(app).post('/api/items').send(item).expect(201);
+  assert.equal(state.items.length, 1);
+  assert.equal(state.outbox.length, 1);
+});
+
+test('waiting for a connection is bounded', async () => {
+  const db = createDb({ getConnection: () => new Promise(() => {}) }, { budgetMs: 50 });
+  await assert.rejects(db.query('SELECT 1'), (err) => {
+    assert.ok(err instanceof DbUnavailableError);
+    assert.equal(err.uncertain, false, 'nothing was sent, so nothing is uncertain');
+    return true;
+  });
+});
+
+/* ------------------------------------------------------------ duplicates */
+
+for (const match of [/^INSERT INTO items/, /^COMMIT/]) {
+  test(`a report whose reply is lost at ${match} is stored once`, async () => {
+    const { app, state } = makeApp({
+      file: photo('a'),
+      faults: [{ match, code: 'ECONNRESET', after: true }]
+    });
+    const res = await request(app).post('/api/items').send(item).expect(201);
+    assert.equal(state.items.length, 1);
+    assert.equal(res.body.id, 1);
+    assert.equal(state.sent.length, 1, 'the confirmation went out more than once');
+    assert.deepEqual(state.destroyed, [], 'the photo of a stored report was deleted');
+  });
+}
+
+test('sending a report twice returns the first one', async () => {
+  const { app, state } = makeApp({ file: photo('first') });
+  const body = { ...item, request_key: crypto.randomUUID() };
+  const first = await request(app).post('/api/items').send(body).expect(201);
+
+  // The browser uploads its photo again on a retry.
+  state.items[0].image_url = photo('original').path;
+  const second = await request(app).post('/api/items').send(body).expect(201);
+
+  assert.equal(state.items.length, 1);
+  // Supertest listens on a new port per request, so compare from the path on.
+  assert.equal(second.body.id, first.body.id);
+  assert.equal(pathOf(second.body.manage_url), pathOf(first.body.manage_url));
+  assert.deepEqual(state.destroyed, [photo('first').filename], 'the second photo was kept');
+  assert.equal(state.sent.length, 1);
+});
+
+test('moving the pin makes it a different report', async () => {
+  const { app } = makeApp();
+  const body = { ...item, latitude: 12.9716, longitude: 77.5946, request_key: crypto.randomUUID() };
+  await request(app).post('/api/items').send(body).expect(201);
+  await request(app).post('/api/items').send(body).expect(201);
+  await request(app)
+    .post('/api/items')
+    .send({ ...body, latitude: 13.0827 })
+    .expect(409);
+  await request(app)
+    .post('/api/items')
+    .send({ ...body, latitude: '', longitude: '' })
+    .expect(409);
+});
+
+test('a request key does not reveal a report to someone who only has the key', async () => {
+  const { app, state } = makeApp();
+  const request_key = crypto.randomUUID();
+  await request(app)
+    .post('/api/items')
+    .send({ ...item, request_key })
+    .expect(201);
+  const res = await request(app)
+    .post('/api/items')
+    .send({ ...item, contact_info: 'other@example.com', request_key })
+    .expect(409);
+  assert.equal(res.body.manage_url, undefined);
+  assert.equal(state.items.length, 1);
+});
+
+test('a malformed request key is refused', async () => {
+  const { app, state } = makeApp({ items: [item] });
+  await request(app)
+    .post('/api/items')
+    .send({ ...item, request_key: '1' })
+    .expect(400);
+  await request(app)
+    .post('/api/items/1/claim')
+    .send({ ...claim, request_key: '1' })
+    .expect(400);
+  assert.equal(state.items.length, 1);
+  assert.equal(state.claims.length, 0);
+});
+
+test('a claim sent twice is stored and emailed once', async () => {
+  const { app, state } = makeApp({ items: [item] });
+  const body = { ...claim, request_key: crypto.randomUUID() };
+  await request(app).post('/api/items/1/claim').send(body).expect(201);
+
+  // Even when the report was closed in between: this claim got in before that.
+  state.items[0].status = 'CLAIMED';
+  const again = await request(app).post('/api/items/1/claim').send(body).expect(201);
+
+  assert.equal(again.body.delivered, true);
+  assert.equal(state.claims.length, 1);
+  assert.equal(state.sent.length, 2, 'expected one notification and one receipt');
+});
+
+test('a photo is kept while it is unknown whether its report was stored', async () => {
+  // The commit lands, its reply is lost, and the database stays away after.
+  const { app, state } = makeApp({
+    file: photo('a'),
+    faults: [
+      {
+        match: /^COMMIT/,
+        code: 'ECONNRESET',
+        after: true,
+        then: { match: /./, code: 'ECONNREFUSED', times: Infinity }
+      }
+    ]
+  });
+  await request(app).post('/api/items').send(item).expect(503);
+  assert.equal(state.items.length, 1);
+  assert.deepEqual(state.destroyed, [], 'a stored report lost its photo');
+});
+
+test('a photo is kept when the retry is refused outright', async () => {
+  const { app, state } = makeApp({
+    file: photo('a'),
+    faults: [
+      {
+        match: /^COMMIT/,
+        code: 'ECONNRESET',
+        after: true,
+        then: { match: /./, errno: 1045, times: Infinity }
+      }
+    ]
+  });
+  await request(app).post('/api/items').send(item).expect(500);
+  assert.equal(state.items.length, 1);
+  assert.deepEqual(state.destroyed, [], 'a stored report lost its photo');
+});
+
+test('a claim stored by its twin is found even if the report closed since', async () => {
+  const { state, db } = makeApp({ items: [item] });
+  const { createClaim } = require('../lib/store');
+  const request_key = crypto.randomUUID();
+  // The twin commits, and the report closes, between this copy's first lookup
+  // and its turn at the row lock.
+  const racing = {
+    ...db,
+    transaction: async (work) => {
+      const result = await db.transaction((tx) =>
+        work({
+          query: async (sql, params) => {
+            if (/FOR UPDATE/.test(sql)) state.items[0].status = 'CLAIMED';
+            return tx.query(sql, params);
+          }
+        })
+      );
+      state.claims.push({ id: 9, item_id: 1, request_key, ...claim });
+      return result;
+    }
+  };
+  const result = await createClaim(racing, {
+    itemId: '1',
+    value: claim,
+    requestKey: request_key,
+    submitterHash: null
+  });
+  assert.deepEqual(result, { outcome: 'stored', id: 9 });
+});
+
+/* ----------------------------------------------------------------- email */
+
+test('email that fails to send is kept and goes out later', async () => {
+  const { app, state } = makeApp({ items: [item], mail: 'fail' });
+  const res = await request(app).post('/api/items/1/claim').send(claim).expect(201);
+  assert.equal(res.body.delivered, false);
+  assert.match(res.body.message, /saved/);
+  assert.deepEqual(
+    state.outbox.map((r) => [r.kind, r.attempts, r.sent_at]),
+    [
+      ['CLAIM_NOTIFICATION', 1, null],
+      ['CLAIM_RECEIPT', 1, null]
+    ]
+  );
+
+  process.env.CRON_SECRET = 'cron-secret';
+  const drain = () =>
+    request(app).get('/api/cron/outbox').set('Authorization', 'Bearer cron-secret').expect(200);
+
+  state.mail = 'ok';
+  assert.equal((await drain()).body.sent, 0, 'the retry ignored its delay');
+  state.outbox.forEach((r) => (r.next_attempt_at = 0));
+  assert.equal((await drain()).body.sent, 2);
+  assert.equal((await drain()).body.sent, 0, 'a sent email went out again');
+  delete process.env.CRON_SECRET;
+
+  assert.ok(state.sent.find((m) => m.to === 'finder@example.com').html.includes(claim.message));
+});
+
+test('a row leased by another sender is left alone', async () => {
+  const { app, state } = makeApp({ items: [item], mail: 'fail' });
+  await request(app).post('/api/items/1/claim').send(claim).expect(201);
+  state.mail = 'ok';
+  state.outbox.forEach((r) =>
+    Object.assign(r, { next_attempt_at: 0, lease_until: Date.now() + 1e5 })
+  );
+
+  process.env.CRON_SECRET = 'cron-secret';
+  const res = await request(app)
+    .get('/api/cron/outbox')
+    .set('Authorization', 'Bearer cron-secret')
+    .expect(200);
+  delete process.env.CRON_SECRET;
+  assert.equal(res.body.sent, 0);
+  assert.equal(state.sent.length, 0);
+});
+
+test('the last attempt still happens if the reply to its lease is lost', async () => {
+  const { app, state } = makeApp({ items: [item], mail: 'fail' });
+  await request(app).post('/api/items/1/claim').send(claim).expect(201);
+  state.mail = 'ok';
+  state.outbox.forEach((r) => Object.assign(r, { attempts: 7, next_attempt_at: 0 }));
+  state.faults.push({
+    match: /^UPDATE email_outbox SET lease_token/,
+    code: 'ECONNRESET',
+    after: true,
+    times: 1
+  });
+
+  process.env.CRON_SECRET = 'cron-secret';
+  const res = await request(app)
+    .get('/api/cron/outbox')
+    .set('Authorization', 'Bearer cron-secret')
+    .expect(200);
+  delete process.env.CRON_SECRET;
+  assert.deepEqual(res.body, { configured: true, sent: 2, failed: 0 });
+});
+
+test('with mail unconfigured nothing is lost and no attempt is used up', async () => {
+  const { app, state } = makeApp({ mail: 'off' });
+  const res = await request(app).post('/api/items').send(item).expect(201);
+  assert.equal(res.body.confirmation_email_sent, false);
+  assert.equal(state.outbox[0].attempts, 0);
+});
+
+test('a forged Host header never reaches an emailed link', async () => {
+  // The reporter's token is in that link. Built from the claimant's request, it
+  // would point the reporter at whatever server the claimant named.
+  const { app, state } = makeApp({ items: [item] });
+  await request(app)
+    .post('/api/items/1/claim')
+    .set('Host', 'evil.example')
+    .set('X-Forwarded-Host', 'evil.example')
+    .send(claim)
+    .expect(201);
+  await request(app).post('/api/items').set('Host', 'evil.example').send(item).expect(201);
+
+  assert.equal(state.sent.length, 3);
+  for (const mail of state.sent) assert.doesNotMatch(mail.html, /evil\.example/);
+  assert.match(state.sent[0].html + state.sent[1].html, /http:\/\/localhost:\d+\/api\/items\/1/);
+});
+
+test('production holds email until it knows its own address', async () => {
+  const names = ['NODE_ENV', 'PUBLIC_BASE_URL', 'VERCEL_PROJECT_PRODUCTION_URL'];
+  const before = names.map((name) => process.env[name]);
+  process.env.NODE_ENV = 'production';
+  delete process.env.PUBLIC_BASE_URL;
+  delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  try {
+    const held = makeApp({ items: [item] });
+    await request(held.app).post('/api/items/1/claim').send(claim).expect(201);
+    assert.equal(held.state.sent.length, 0);
+    assert.deepEqual(
+      held.state.outbox.map((r) => r.attempts),
+      [0, 0]
+    );
+    assert.equal((await request(held.app).get('/api/health')).body.mail, false);
+
+    process.env.PUBLIC_BASE_URL = 'https://lost.example/';
+    const ready = makeApp({ items: [item] });
+    await request(ready.app)
+      .post('/api/items/1/claim')
+      .set('Host', 'evil.example')
+      .send(claim)
+      .expect(201);
+    const mail = ready.state.sent.find((m) => m.to === 'finder@example.com');
+    assert.match(mail.html, /https:\/\/lost\.example\/api\/items\/1\/resolve/);
+  } finally {
+    names.forEach((name, i) => {
+      if (before[i] === undefined) delete process.env[name];
+      else process.env[name] = before[i];
+    });
+  }
+});
+
+test('the cron route needs its secret', async () => {
+  const { app } = makeApp();
+  await request(app).get('/api/cron/outbox').expect(503);
+  process.env.CRON_SECRET = 'cron-secret';
+  await request(app).get('/api/cron/outbox').expect(401);
+  await request(app).get('/api/cron/outbox').set('Authorization', 'Bearer wrong').expect(401);
+  delete process.env.CRON_SECRET;
+});
+
+/* ---------------------------------------------------------- private page */
+
+test('a reporter with only a phone number can read claims and close', async () => {
+  const { app, state } = makeApp({ mail: 'off' });
+  const posted = await request(app)
+    .post('/api/items')
+    .send({ ...item, contact_info: '+91 98765 43210' })
+    .expect(201);
+  assert.equal(state.outbox.length, 0, 'an email was queued for a phone number');
+
+  await request(app)
+    .post('/api/items/1/claim')
+    .send({ ...claim, message: 'Mine <script>alert(1)</script> honestly' })
+    .expect(201);
+
+  const link = pathOf(posted.body.manage_url);
+  const page = await request(app).get(link).expect(200);
+  assert.match(page.text, /owner@example\.com/);
+  assert.ok(!page.text.includes('<script>'), 'a claim put markup on the page');
+  assert.equal(page.headers['cache-control'], 'no-store');
+  assert.equal(page.headers['referrer-policy'], 'no-referrer');
+
+  const token = new URL(posted.body.manage_url).searchParams.get('token');
+  await request(app).post('/api/items/1/resolve').send({ token }).expect(200);
+  assert.equal(state.items[0].status, 'CLAIMED');
+  const closed = await request(app).get(link).expect(200);
+  assert.doesNotMatch(closed.text, /<form/);
+});
+
+test('a wrong token shows nothing', async () => {
+  const { app } = makeApp({ items: [item] });
+  await request(app).post('/api/items/1/claim').send(claim).expect(201);
+  const res = await request(app)
+    .get('/api/items/1/resolve?token=' + 'b'.repeat(64))
+    .expect(404);
+  assert.doesNotMatch(res.text, /owner@example\.com|Umbrella/);
+});
+
+/* ---------------------------------------------------------------- health */
+
+test('health is 503 when the database is down or not migrated', async () => {
+  const down = await request(makeApp({ failQuery: true }).app)
+    .get('/api/health')
+    .expect(503);
+  assert.deepEqual([down.body.ok, down.body.database, down.body.schema], [false, false, false]);
+
+  const old = await request(makeApp({ migrated: false }).app)
+    .get('/api/health')
+    .expect(503);
+  assert.deepEqual([old.body.ok, old.body.database, old.body.schema], [false, true, false]);
+});
+
+test('a missing IP_SALT does not stop the site in production', async () => {
+  const { NODE_ENV, IP_SALT } = process.env;
+  process.env.NODE_ENV = 'production';
+  delete process.env.IP_SALT;
+  try {
+    const { app, state } = makeApp({ items: [item] });
+    await request(app).post('/api/items/1/claim').send(claim).expect(201);
+    assert.match(state.claims[0].submitter_hash, /^[0-9a-f]{32}$/);
+  } finally {
+    process.env.NODE_ENV = NODE_ENV;
+    if (IP_SALT !== undefined) process.env.IP_SALT = IP_SALT;
+  }
+});

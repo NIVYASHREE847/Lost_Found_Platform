@@ -23,30 +23,38 @@ details are never published.
      |                            |                            |
      |-- POST /api/items -------->|                            |
      |   (photo -> Cloudinary)    |                            |
-     |<-- confirmation email -----|                            |
-     |    + private resolve link  |                            |
+     |<-- private report link ----|                            |
+     |    (on screen and by email)|                            |
      |                            |<-- POST /:id/claim --------|
      |<-- "someone claimed it" ---|                            |
      |    + claimant's contact    |--- receipt --------------->|
      |                            |                            |
      |-- GET /:id/resolve?token ->|                            |
-     |   item leaves the feed     |                            |
+     |   messages, close button   |                            |
 ```
 
 The reporter's contact details never appear in an API response or in the page.
-Only the reporter can close a report, using a capability token emailed to them —
-there are no user accounts.
+Only the reporter can read the messages about a report, or close it, using a
+private link shown once after posting and also emailed to them — there are no
+user accounts. Someone who left a phone number has only that link: nothing can be
+emailed to them, so the messages wait on the page.
 
 ## API
 
 | Method | Path                            | Purpose                                                                     |
 | ------ | ------------------------------- | --------------------------------------------------------------------------- |
-| `GET`  | `/api/health`                   | Liveness plus database reachability                                         |
+| `GET`  | `/api/health`                   | 200 when the database answers and is migrated, otherwise 503                |
 | `GET`  | `/api/config`                   | Which map provider the page should use, and the browser key if there is one |
 | `GET`  | `/api/items`                    | Open items. Excludes `contact_info` and `resolve_token`                     |
 | `POST` | `/api/items`                    | Report an item. `multipart/form-data` with an `image` field                 |
 | `POST` | `/api/items/:id/claim`          | Send a message to the reporter. JSON                                        |
-| `GET`  | `/api/items/:id/resolve?token=` | Close a report. Link is emailed to the reporter                             |
+| `GET`  | `/api/items/:id/resolve?token=` | The reporter's private page: messages received, and a button to close       |
+| `POST` | `/api/items/:id/resolve`        | Close a report. Takes the same `token`                                      |
+| `GET`  | `/api/cron/outbox`              | Send email that is still queued. Needs `Authorization: Bearer $CRON_SECRET` |
+
+Both submissions accept an optional `request_key`, a version 4 UUID. Sending the
+same key and content again returns the first result instead of storing a second
+copy, so a client that lost the reply can simply repeat the request.
 
 Rate limits: 5 reports and 10 claims per 15 minutes per IP, 120 reads per minute.
 
@@ -86,13 +94,15 @@ placeholder values.
 | `EMAIL_USER`            | yes      | Sending address                                                                         |
 | `EMAIL_PASS`            | yes      | Gmail **App Password**, 16 characters — not the account password                        |
 | `EMAIL_SERVICE`         | no       | Default `gmail`                                                                         |
-| `PUBLIC_BASE_URL`       | prod     | Base URL for the resolve links in outbound email                                        |
+| `PUBLIC_BASE_URL`       | prod     | Base URL for private links in email; email is held until it is known                    |
 | `CORS_ORIGIN`           | no       | Lock the browser API to one origin. Unset allows any                                    |
 | `IP_SALT`               | prod     | Long random string, salts the stored hash of claimant IPs                               |
+| `CRON_SECRET`           | prod     | Long random string. Without it queued email is not retried on Vercel                    |
 | `PORT`                  | no       | Default `3000`                                                                          |
 
-If `EMAIL_USER`/`EMAIL_PASS` are absent the app still runs — it logs a warning
-and skips sending, and API responses report `confirmation_email_sent: false`.
+If `EMAIL_USER`/`EMAIL_PASS` are absent the app still runs. Email stays queued in
+the database and goes out once they are set; until then reporters read their
+messages on their private page. `/api/health` shows `"mail": false`.
 
 ### Maps
 
@@ -136,21 +146,15 @@ TiDB Serverless is the only supported database. It speaks the MySQL protocol, ha
 a free tier that needs no card, and tolerates the connection churn a serverless
 host produces.
 
-`db/schema.sql` is the single source of truth. `npm run db:init` applies it and
-is safe to re-run. Do not hand-edit tables in the console — change the file and
-re-run the script, or the two will drift.
+`npm run db:init` creates or updates the database and is safe to re-run. It
+applies `db/schema.sql`, the shape of a new database, then every file in
+`db/migrations/` not yet recorded in the `schema_migrations` table. Do not
+hand-edit tables in the console, or the two will drift.
 
-Every statement in it is `CREATE TABLE IF NOT EXISTS`, so `db:init` creates
-missing tables but never alters one that already exists. Changes to a table
-that is already deployed therefore need a file in `db/migrations/`, applied by
-hand once per database:
-
-```bash
-mysql -h $DB_HOST -P $DB_PORT -u $DB_USER -p $DB_NAME   < db/migrations/001_claims_item_fk.sql
-```
-
-A database created from the current `db/schema.sql` already has everything the
-migrations add and does not need them.
+To change an existing table, edit `db/schema.sql`, add the matching `ALTER` as the
+next file in `db/migrations/`, and set `LATEST_MIGRATION` in `lib/migrate.js`.
+**Run `npm run db:init` before deploying** code that comes with a migration;
+`/api/health` answers 503 with `"schema": false` until it has been run.
 
 For local iteration without a network round trip, a MySQL 8 container works:
 
@@ -164,14 +168,15 @@ npm run db:init
 
 ## Scripts
 
-| Command           | Does                                        |
-| ----------------- | ------------------------------------------- |
-| `npm start`       | Run the server                              |
-| `npm run dev`     | Run with `--watch`                          |
-| `npm run db:init` | Create/update tables from `db/schema.sql`   |
-| `npm test`        | Smoke tests (no database or network needed) |
-| `npm run lint`    | ESLint                                      |
-| `npm run format`  | Prettier                                    |
+| Command             | Does                                                               |
+| ------------------- | ------------------------------------------------------------------ |
+| `npm start`         | Run the server                                                     |
+| `npm run dev`       | Run with `--watch`                                                 |
+| `npm run db:init`   | Create or migrate the database                                     |
+| `npm test`          | Test suite (no database or network needed)                         |
+| `npm run test:live` | Test the storage code on the real server, in a database of its own |
+| `npm run lint`      | ESLint                                                             |
+| `npm run format`    | Prettier                                                           |
 
 ### `scripts/reset_platform.js` — destructive
 
@@ -190,23 +195,29 @@ node scripts/reset_platform.js --yes
 npm test
 ```
 
-`node:test` plus `supertest`, against an in-memory fake of the database and
-mailer, so the suite is offline and instant. It covers the report flow, input
+`node:test` plus `supertest`, against an in-memory fake of the database driver and
+mailer, so the suite is offline and quick. The fake can drop connections and lose
+replies on demand, which is how the retry behaviour is tested. It covers the report flow, input
 validation, the claim relay, resolve-token authorisation, and two properties
 worth keeping honest: the feed never serialises `contact_info`, and a database
 error never leaks driver internals to the client.
+
+A fake cannot say whether TiDB accepts the SQL or honours a lock. `npm run
+test:live` checks that on the server in `.env`. It creates a database with a
+random name, works only there, and drops it afterwards.
 
 ---
 
 ## Deploying to Vercel
 
 The repo deploys as-is. `vercel.json` rewrites every path to `server.js`, which
-exports the Express app.
+exports the Express app, and runs the email retry job daily.
 
 1. Import the repository in Vercel.
 2. Add every variable from the table above under **Settings → Environment
    Variables** for Production (and Preview, if you use it).
-3. Deploy, then check `https://<your-domain>/api/health` returns `{"ok":true}`.
+3. Run `npm run db:init` against the production database.
+4. Deploy, then check `https://<your-domain>/api/health` returns `"ok": true`.
 
 ### Serverless notes
 
@@ -216,6 +227,19 @@ reason. TiDB Serverless terminates idle connections on its own and is built for
 this pattern, so an external pooling proxy is not needed at current traffic. If
 you ever see `ER_CON_COUNT_ERROR`, lower `DB_POOL_SIZE` to `1` before reaching
 for a proxy.
+
+**Dropped connections.** An instance frozen between requests wakes up holding
+sockets the server has already closed. `lib/db.js` retries on a fresh connection,
+up to three attempts within ten seconds, and then answers 503 with `Retry-After`.
+A retried write may already have been applied with only its reply lost, so every
+write must be safe to repeat: inserts carry a unique `request_key`, updates check
+the state they expect.
+
+**Email.** A message is queued in the same transaction as the report or claim it
+belongs to, then sent straight away. If that fails, `/api/cron/outbox` tries again,
+up to eight times. Vercel's Hobby plan runs cron jobs once a day at most; on a paid
+plan, shorten the schedule in `vercel.json`. Delivery is at least once: if the
+function dies right after the mail server accepts a message, it is sent twice.
 
 **Payload limit.** Vercel caps request bodies at 4.5 MB. Uploads are capped at
 4 MB server-side so oversized photos get a readable error instead of an opaque 413. Modern phone cameras routinely exceed this — see _Known gaps_.
