@@ -374,9 +374,24 @@ test('production holds email until it knows its own address', async () => {
   }
 });
 
-test('the cron route needs its secret', async () => {
+test('without a secret the cron route sends what is due and says nothing about it', async () => {
+  const { app, state } = makeApp({ items: [item], mail: 'fail' });
+  await request(app).post('/api/items/1/claim').send(claim).expect(201);
+  state.mail = 'ok';
+
+  // Calling it early or often must not get around the retry delay.
+  await request(app).get('/api/cron/outbox').expect(200);
+  assert.equal(state.sent.length, 0);
+
+  state.outbox.forEach((r) => (r.next_attempt_at = 0));
+  const res = await request(app).get('/api/cron/outbox').expect(200);
+  await request(app).get('/api/cron/outbox').expect(200);
+  assert.deepEqual(res.body, { ok: true });
+  assert.equal(state.sent.length, 2);
+});
+
+test('the cron route enforces its secret when it has one', async () => {
   const { app } = makeApp();
-  await request(app).get('/api/cron/outbox').expect(503);
   process.env.CRON_SECRET = 'cron-secret';
   await request(app).get('/api/cron/outbox').expect(401);
   await request(app).get('/api/cron/outbox').set('Authorization', 'Bearer wrong').expect(401);
@@ -458,6 +473,28 @@ test('health is 503 when the database is down or not migrated', async () => {
     .get('/api/health')
     .expect(503);
   assert.deepEqual([old.body.ok, old.body.database, old.body.schema], [false, true, false]);
+});
+
+test('without IP_SALT the salt comes from the database password', async () => {
+  const names = ['IP_SALT', 'DB_PASSWORD'];
+  const before = names.map((name) => process.env[name]);
+  delete process.env.IP_SALT;
+  const hashWith = async (password) => {
+    process.env.DB_PASSWORD = password;
+    const { app, state } = makeApp({ items: [item] });
+    await request(app).post('/api/items/1/claim').send(claim).expect(201);
+    return state.claims[0].submitter_hash;
+  };
+  try {
+    const first = await hashWith('one-password');
+    assert.equal(await hashWith('one-password'), first, 'two instances disagree');
+    assert.notEqual(await hashWith('another-password'), first, 'the password makes no difference');
+  } finally {
+    names.forEach((name, i) => {
+      if (before[i] === undefined) delete process.env[name];
+      else process.env[name] = before[i];
+    });
+  }
 });
 
 test('a missing IP_SALT does not stop the site in production', async () => {

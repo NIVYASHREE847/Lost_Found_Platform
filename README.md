@@ -41,16 +41,16 @@ emailed to them, so the messages wait on the page.
 
 ## API
 
-| Method | Path                            | Purpose                                                                     |
-| ------ | ------------------------------- | --------------------------------------------------------------------------- |
-| `GET`  | `/api/health`                   | 200 when the database answers and is migrated, otherwise 503                |
-| `GET`  | `/api/config`                   | Which map provider the page should use, and the browser key if there is one |
-| `GET`  | `/api/items`                    | Open items. Excludes `contact_info` and `resolve_token`                     |
-| `POST` | `/api/items`                    | Report an item. `multipart/form-data` with an `image` field                 |
-| `POST` | `/api/items/:id/claim`          | Send a message to the reporter. JSON                                        |
-| `GET`  | `/api/items/:id/resolve?token=` | The reporter's private page: messages received, and a button to close       |
-| `POST` | `/api/items/:id/resolve`        | Close a report. Takes the same `token`                                      |
-| `GET`  | `/api/cron/outbox`              | Send email that is still queued. Needs `Authorization: Bearer $CRON_SECRET` |
+| Method | Path                            | Purpose                                                                                    |
+| ------ | ------------------------------- | ------------------------------------------------------------------------------------------ |
+| `GET`  | `/api/health`                   | 200 when the database answers and is migrated, otherwise 503                               |
+| `GET`  | `/api/config`                   | Which map provider the page should use, and the browser key if there is one                |
+| `GET`  | `/api/items`                    | Open items. Excludes `contact_info` and `resolve_token`                                    |
+| `POST` | `/api/items`                    | Report an item. `multipart/form-data` with an `image` field                                |
+| `POST` | `/api/items/:id/claim`          | Send a message to the reporter. JSON                                                       |
+| `GET`  | `/api/items/:id/resolve?token=` | The reporter's private page: messages received, and a button to close                      |
+| `POST` | `/api/items/:id/resolve`        | Close a report. Takes the same `token`                                                     |
+| `GET`  | `/api/cron/outbox`              | Send email that is still queued. Needs `Authorization: Bearer $CRON_SECRET` if that is set |
 
 Both submissions accept an optional `request_key`, a version 4 UUID. Sending the
 same key and content again returns the first result instead of storing a second
@@ -96,8 +96,8 @@ placeholder values.
 | `EMAIL_SERVICE`         | no       | Default `gmail`                                                                         |
 | `PUBLIC_BASE_URL`       | prod     | Base URL for private links in email; email is held until it is known                    |
 | `CORS_ORIGIN`           | no       | Lock the browser API to one origin. Unset allows any                                    |
-| `IP_SALT`               | prod     | Long random string, salts the stored hash of claimant IPs                               |
-| `CRON_SECRET`           | prod     | Long random string. Without it queued email is not retried on Vercel                    |
+| `IP_SALT`               | no       | Salts the stored hash of claimant IPs. Derived from `DB_PASSWORD` if unset              |
+| `CRON_SECRET`           | no       | Restricts the email retry route to Vercel Cron                                          |
 | `PORT`                  | no       | Default `3000`                                                                          |
 
 If `EMAIL_USER`/`EMAIL_PASS` are absent the app still runs. Email stays queued in

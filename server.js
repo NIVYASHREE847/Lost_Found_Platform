@@ -251,13 +251,21 @@ const PUBLIC_COLUMNS = `id, type, item_name, location, date_found_lost, time_fou
 // small. db/schema.sql promises this column cannot re-identify anyone, so
 // there is no default to fall back on.
 //
-// Random per process when unset. That keeps the promise - nobody knows the
-// salt - and only costs abuse tracking, since hashes stop correlating across
-// restarts. Refusing to start instead would take the whole site down over it.
-if (!process.env.IP_SALT) {
-  console.error('[privacy] IP_SALT is not set. Using a random one; claims cannot be correlated.');
+// Without IP_SALT one is derived from the database password: secret, the same
+// on every instance, and already configured wherever claims can be stored at
+// all. HKDF is one-way, so the salt gives nothing away about the password.
+// With neither, a random salt still keeps the promise and only costs abuse
+// tracking, as hashes then stop matching across restarts.
+function ipSalt() {
+  if (process.env.IP_SALT) return process.env.IP_SALT;
+  if (process.env.DB_PASSWORD) {
+    const derived = crypto.hkdfSync('sha256', process.env.DB_PASSWORD, '', 'inocreal ip salt', 32);
+    return Buffer.from(derived).toString('hex');
+  }
+  console.warn('[privacy] No IP_SALT or DB_PASSWORD. Using a random salt until restart.');
+  return crypto.randomBytes(32).toString('hex');
 }
-const IP_SALT = process.env.IP_SALT || crypto.randomBytes(32).toString('hex');
+const IP_SALT = ipSalt();
 
 const hashIp = (ip) =>
   crypto
@@ -579,20 +587,25 @@ const sameSecret = (a, b) => {
 
 /**
  * Sends email that could not go out with the request that caused it. Called by
- * Vercel Cron (see vercel.json), which authenticates with CRON_SECRET.
+ * Vercel Cron (see vercel.json), which authenticates with CRON_SECRET if there
+ * is one.
+ *
+ * Without one the route is open, which is safe: a caller cannot choose what is
+ * sent or to whom, only messages already due go out, each is leased to a
+ * single sender, and the route is rate limited. The totals are left out then,
+ * as they are nobody else's business.
  */
 app.get(
   '/api/cron/outbox',
   healthLimiter,
   wrap(async (req, res) => {
     res.set('Cache-Control', 'no-store');
-    if (!process.env.CRON_SECRET) {
-      return res.status(503).json({ error: 'CRON_SECRET is not configured.' });
-    }
-    if (!sameSecret(req.get('authorization') || '', `Bearer ${process.env.CRON_SECRET}`)) {
+    const secret = process.env.CRON_SECRET;
+    if (secret && !sameSecret(req.get('authorization') || '', `Bearer ${secret}`)) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
-    res.json(await outbox.drain());
+    const totals = await outbox.drain();
+    res.json(secret ? totals : { ok: true });
   })
 );
 
