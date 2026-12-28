@@ -96,7 +96,7 @@ placeholder values.
 | `EMAIL_SERVICE`         | no       | Default `gmail`                                                                         |
 | `PUBLIC_BASE_URL`       | prod     | Base URL for private links in email; email is held until it is known                    |
 | `CORS_ORIGIN`           | no       | Lock the browser API to one origin. Unset allows any                                    |
-| `IP_SALT`               | no       | Salts the stored hash of claimant IPs. Derived from `DB_PASSWORD` if unset              |
+| `IP_SALT`               | no       | Salts the stored hash of claimant IPs. Random per instance if unset                     |
 | `CRON_SECRET`           | no       | Restricts the email retry route to Vercel Cron                                          |
 | `PORT`                  | no       | Default `3000`                                                                          |
 
@@ -237,7 +237,7 @@ the state they expect.
 
 **Email.** A message is queued in the same transaction as the report or claim it
 belongs to, then sent straight away. If that fails, `/api/cron/outbox` tries again,
-up to eight times. Vercel's Hobby plan runs cron jobs once a day at most; on a paid
+up to eight times over at least three days. Vercel's Hobby plan runs cron jobs once a day at most; on a paid
 plan, shorten the schedule in `vercel.json`. Delivery is at least once: if the
 function dies right after the mail server accepts a message, it is sent twice.
 

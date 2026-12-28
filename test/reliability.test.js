@@ -390,6 +390,23 @@ test('without a secret the cron route sends what is due and says nothing about i
   assert.equal(state.sent.length, 2);
 });
 
+test('attempts outlast a three day outage however often the route is called', async () => {
+  const { app, state } = makeApp({ mail: 'fail' });
+  await request(app).post('/api/items').send(item).expect(201);
+  const [row] = state.outbox;
+  let waited = 0;
+  while (row.attempts < 8) {
+    const { attempts } = row;
+    for (let i = 0; i < 3; i += 1) await request(app).get('/api/cron/outbox').expect(200);
+    assert.equal(row.attempts, attempts, 'an attempt was made before it was due');
+    waited += row.next_attempt_at - Date.now();
+    row.next_attempt_at = 0; // the wait is over
+    await request(app).get('/api/cron/outbox').expect(200);
+    assert.equal(row.attempts, attempts + 1);
+  }
+  assert.ok(waited > 3 * 24 * 3600 * 1000, `gave up after ${Math.round(waited / 3600000)} hours`);
+});
+
 test('the cron route enforces its secret when it has one', async () => {
   const { app } = makeApp();
   process.env.CRON_SECRET = 'cron-secret';
@@ -475,20 +492,20 @@ test('health is 503 when the database is down or not migrated', async () => {
   assert.deepEqual([old.body.ok, old.body.database, old.body.schema], [false, true, false]);
 });
 
-test('without IP_SALT the salt comes from the database password', async () => {
+test('the salt is not derived from the database password', async () => {
+  // Anyone able to read the hashes has that password.
   const names = ['IP_SALT', 'DB_PASSWORD'];
   const before = names.map((name) => process.env[name]);
   delete process.env.IP_SALT;
-  const hashWith = async (password) => {
-    process.env.DB_PASSWORD = password;
-    const { app, state } = makeApp({ items: [item] });
-    await request(app).post('/api/items/1/claim').send(claim).expect(201);
-    return state.claims[0].submitter_hash;
-  };
+  process.env.DB_PASSWORD = 'same-password';
   try {
-    const first = await hashWith('one-password');
-    assert.equal(await hashWith('one-password'), first, 'two instances disagree');
-    assert.notEqual(await hashWith('another-password'), first, 'the password makes no difference');
+    const hashes = [];
+    for (let i = 0; i < 2; i += 1) {
+      const { app, state } = makeApp({ items: [item] });
+      await request(app).post('/api/items/1/claim').send(claim).expect(201);
+      hashes.push(state.claims[0].submitter_hash);
+    }
+    assert.notEqual(hashes[0], hashes[1]);
   } finally {
     names.forEach((name, i) => {
       if (before[i] === undefined) delete process.env[name];
