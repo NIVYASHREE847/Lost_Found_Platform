@@ -539,6 +539,59 @@ test('every email has a plain text version with the link and the text as typed',
   assert.ok(!/<\/?(p|a|div|strong|br)\b/.test(claimText), claimText);
 });
 
+test('mail settings work as pasted, and a failure keeps its cause', async () => {
+  const nodemailer = require('nodemailer');
+  const mailerPath = require.resolve('../lib/mailer');
+  const { createTransport } = nodemailer;
+  const names = ['EMAIL_USER', 'EMAIL_PASS', 'EMAIL_SERVICE'];
+  const before = names.map((name) => process.env[name]);
+  const cached = require.cache[mailerPath];
+  let options;
+  let sent;
+  let error = null;
+  nodemailer.createTransport = (o) => {
+    options = o;
+    return {
+      sendMail: async (mail) => {
+        if (error) throw error;
+        sent = mail;
+        return { messageId: '1' };
+      }
+    };
+  };
+  const load = (user, pass, service) => {
+    process.env.EMAIL_USER = user;
+    process.env.EMAIL_PASS = pass;
+    if (service) process.env.EMAIL_SERVICE = service;
+    else delete process.env.EMAIL_SERVICE;
+    delete require.cache[mailerPath];
+    return require('../lib/mailer');
+  };
+  try {
+    const mailer = load(' site@example.com\n', '"abcd\u00a0efgh ijkl mnop"');
+    assert.deepEqual(options.auth, { user: 'site@example.com', pass: 'abcdefghijklmnop' });
+    assert.equal((await mailer.send({ to: 'a@example.com', subject: 's', html: 'x' })).sent, true);
+    assert.match(sent.from, /<site@example\.com>$/);
+
+    error = Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535 });
+    const failed = await mailer.send({ to: 'a@example.com', subject: 's', html: 'x' });
+    assert.deepEqual(failed, { sent: false, reason: 'EAUTH 535' });
+
+    // Elsewhere a space can be part of the password.
+    load('site@example.com', 'two words', 'Outlook365');
+    assert.equal(options.auth.pass, 'two words');
+    assert.equal(load('site@example.com', '" "').configured, false);
+  } finally {
+    nodemailer.createTransport = createTransport;
+    if (cached) require.cache[mailerPath] = cached;
+    else delete require.cache[mailerPath];
+    names.forEach((name, i) => {
+      if (before[i] === undefined) delete process.env[name];
+      else process.env[name] = before[i];
+    });
+  }
+});
+
 test('health names the missing mail settings, never their values', async () => {
   const names = ['EMAIL_USER', 'EMAIL_PASS'];
   const before = names.map((name) => process.env[name]);
