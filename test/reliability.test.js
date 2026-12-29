@@ -543,7 +543,7 @@ test('mail settings work as pasted, and a failure keeps its cause', async () => 
   const nodemailer = require('nodemailer');
   const mailerPath = require.resolve('../lib/mailer');
   const { createTransport } = nodemailer;
-  const names = ['EMAIL_USER', 'EMAIL_PASS', 'EMAIL_SERVICE'];
+  const names = ['EMAIL_USER', 'EMAIL_PASS', 'EMAIL_SERVICE', 'PUBLIC_BASE_URL'];
   const before = names.map((name) => process.env[name]);
   const cached = require.cache[mailerPath];
   let options;
@@ -573,6 +573,21 @@ test('mail settings work as pasted, and a failure keeps its cause', async () => 
     assert.equal((await mailer.send({ to: 'a@example.com', subject: 's', html: 'x' })).sent, true);
     assert.match(sent.from, /<site@example\.com>$/);
     assert.deepEqual(sent.to, { name: '', address: 'a@example.com' });
+    assert.equal(sent.html, 'x');
+    await mailer.send({ to: 'a@example.com', ...mailer.confirmationCode('123456', 10) });
+    assert.ok(!('html' in sent));
+    assert.match(sent.text, /^123456$/m);
+
+    for (const [url, name] of [
+      ['https://lost.example/', 'lost.example'],
+      ['http://localhost:3000', undefined],
+      ['http://127.0.0.1:3000', undefined],
+      ['nonsense', undefined]
+    ]) {
+      process.env.PUBLIC_BASE_URL = url;
+      load('site@example.com', 'abcdefghijklmnop');
+      assert.equal(options.name, name, url);
+    }
 
     error = Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535 });
     const failed = await mailer.send({ to: 'a@example.com', subject: 's', html: 'x' });
