@@ -10,7 +10,7 @@
  *   static assets-> stale-while-revalidate (fast, self-healing)
  *   /api/*       -> never cached; a stale lost-and-found feed is worse than none
  */
-const VERSION = 'v19';
+const VERSION = 'v20';
 const SHELL_CACHE = `inocreal-shell-${VERSION}`;
 const ASSET_CACHE = `inocreal-assets-${VERSION}`;
 
@@ -18,7 +18,7 @@ const ASSET_CACHE = `inocreal-assets-${VERSION}`;
 // the full URL, so a precached '/script.js' is never read by a page that asks
 // for '/script.js?v=7' - the precached copy was downloaded on every install
 // and never once served. test/assets.test.js holds the two files in step.
-const SCRIPT_URLS = ['/map.js?v=2', '/script.js?v=11'];
+const SCRIPT_URLS = ['/map.js?v=2', '/script.js?v=12'];
 
 const SHELL_ASSETS = [
   '/',

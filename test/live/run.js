@@ -54,7 +54,7 @@ const post = (key = crypto.randomUUID(), overrides = {}, contactConfirmed = true
     value: report(overrides),
     imageUrl: null,
     requestKey: key,
-    contactConfirmed,
+    checkProof: contactConfirmed ? async () => true : null,
     resolveToken: token()
   });
 const claimOn = (itemId, key = crypto.randomUUID()) =>
@@ -215,47 +215,75 @@ step('codes: guesses, limits and expiry', async () => {
   };
   const codes = createEmailCodes({ db, mailer: { ...mailer, configured: true, send } });
   const email = 'Someone@example.com';
+  const visitor = 'v'.repeat(32);
   const wrong = () => (sent.at(-1) === '000000' ? '000001' : '000000');
+  const ask = async (address = email, from = visitor) => {
+    const challenge = crypto.randomUUID();
+    return { challenge, outcome: await codes.send(address, challenge, from) };
+  };
 
   // Six together: however they interleave, no more than three may go out.
-  const results = await Promise.all(Array.from({ length: 6 }, () => codes.send(email)));
+  const results = await Promise.all(Array.from({ length: 6 }, () => ask()));
   assert.equal(results.filter((r) => r.outcome === 'sent').length, sent.length);
   assert.ok(sent.length <= 3, `${sent.length} codes were sent`);
   await db.query('DELETE FROM email_codes');
 
-  const first = await codes.send(email);
-  assert.equal(await codes.confirm(email, first.challenge, wrong()), null);
-  assert.equal(await codes.confirm('other@example.com', first.challenge, sent.at(-1)), null);
-  assert.equal(await codes.confirm(email, token(), sent.at(-1)), null);
-  const proof = await codes.confirm('someone@EXAMPLE.com', first.challenge, sent.at(-1));
+  // One request that arrives four times.
+  const before = sent.length;
+  const same = crypto.randomUUID();
+  await Promise.all(Array.from({ length: 4 }, () => codes.send(email, same, visitor)));
+  assert.equal(sent.length, before + 1);
+  assert.equal(await count('email_codes'), 1);
+
+  assert.equal(await codes.confirm(email, same, wrong()), null);
+  assert.equal(await codes.confirm('other@example.com', same, sent.at(-1)), null);
+  assert.equal(await codes.confirm(email, crypto.randomUUID(), sent.at(-1)), null);
+  const proof = await codes.confirm('someone@EXAMPLE.com', same, sent.at(-1));
   assert.equal(await codes.isConfirmed(email, proof), true);
   assert.equal(await codes.isConfirmed('other@example.com', proof), false);
-  assert.equal(await codes.isConfirmed(email, token()), false);
 
-  const second = await codes.send(email);
+  const second = await ask();
   await Promise.all(
     Array.from({ length: 5 }, () => codes.confirm(email, second.challenge, wrong()))
   );
   assert.equal(await codes.confirm(email, second.challenge, sent.at(-1)), null, 'a sixth guess');
 
-  const third = await codes.send(email);
+  const third = await ask();
   await db.query('UPDATE email_codes SET created_at = CURRENT_TIMESTAMP - INTERVAL 11 MINUTE');
   assert.equal(await codes.confirm(email, third.challenge, sent.at(-1)), null, 'an old code');
-  assert.equal(await codes.isConfirmed(email, proof), true);
-  assert.equal((await codes.send(email)).outcome, 'limited');
+  assert.equal((await ask()).outcome, 'limited');
+  assert.equal((await ask(email, 'w'.repeat(32))).outcome, 'sent', 'the owner was locked out');
 
-  await db.query('UPDATE email_codes SET requester_hash = ?', ['v'.repeat(32)]);
   await db.query(
-    `INSERT INTO email_codes (email, mailbox, requester_hash, code_hash)
-     SELECT 'x@example.com', 'x@example.com', requester_hash, '' FROM email_codes a, (SELECT 1 FROM email_codes) b, (SELECT 1 FROM email_codes) c`
+    `INSERT INTO email_codes (email, mailbox, challenge_hash, requester_hash, code_hash)
+     SELECT 'x@example.com', 'x@example.com', SHA2(CONCAT(a.id, '-', b.id, '-', c.id), 256), ?, ''
+     FROM email_codes a, email_codes b, email_codes c`,
+    [visitor]
   );
-  assert.equal((await codes.send('new@example.com', 'v'.repeat(32))).outcome, 'limited');
-  assert.equal((await codes.send('new@example.com', 'w'.repeat(32))).outcome, 'sent');
+  assert.equal((await ask('new@example.com')).outcome, 'limited');
+  assert.equal((await ask('new@example.com', 'w'.repeat(32))).outcome, 'sent');
 
+  const key = crypto.randomUUID();
+  const checked = { value: report({ contact_info: email }), imageUrl: null, requestKey: key };
+  const checkProof = (tx) => codes.isConfirmed(email, proof, tx);
+  const stored = await store.createItem(db, { ...checked, resolveToken: token(), checkProof });
   await db.query('UPDATE email_codes SET created_at = CURRENT_TIMESTAMP - INTERVAL 25 HOUR');
-  assert.equal(await codes.isConfirmed(email, proof), false);
+  const again = await store.createItem(db, { ...checked, resolveToken: token(), checkProof });
+  assert.deepEqual([again.id, again.contactConfirmed], [stored.id, true]);
+  await assert.rejects(
+    store.createItem(db, {
+      ...checked,
+      requestKey: crypto.randomUUID(),
+      resolveToken: token(),
+      checkProof
+    }),
+    { name: 'EmailNotConfirmedError' }
+  );
+
+  await codes.purge();
+  assert.equal(await count('email_codes'), 0);
   working = false;
-  assert.equal((await codes.send(email)).outcome, 'unavailable');
+  assert.equal((await ask()).outcome, 'unavailable');
   assert.equal(await count('email_codes'), 0);
 });
 

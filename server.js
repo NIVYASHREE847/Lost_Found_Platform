@@ -321,6 +321,10 @@ const outbox = createOutbox({
   resolveUrl: (id, token) => reportUrl(emailBaseUrl, id, token)
 });
 const emailCodes = createEmailCodes({ db, mailer });
+const purgeCodes = () =>
+  emailCodes
+    .purge()
+    .catch((err) => console.error('[codes] purge failed', { message: err.message }));
 
 /**
  * The key identifying one form submission, or undefined if it is malformed.
@@ -419,25 +423,30 @@ app.get(
   })
 );
 
+// Also what a page still open from before a deploy gets, as the site relied on
+// something it did not send.
+const OUTDATED_PAGE = 'This page is out of date. Please reload it, then post again.';
+
 /**
  * Email a code to the address someone wants to report with. `sent: false` means
- * email is not working at the moment; the page then posts without it.
+ * that no email can be sent right now.
  */
 app.post(
   '/api/email-codes',
   codeLimiter,
   wrap(async (req, res) => {
-    const email = validateEmail((req.body || {}).email);
+    const { email: typed, challenge } = req.body || {};
+    const email = validateEmail(typed);
     if (!email) return res.status(400).json({ error: 'email must be a valid email address' });
+    if (!validRequestKey(challenge)) return res.status(400).json({ error: OUTDATED_PAGE });
 
-    const { outcome, challenge } = await emailCodes.send(email, hashIp(req.ip));
+    const outcome = await emailCodes.send(email, challenge, hashIp(req.ip));
     if (outcome === 'limited') {
       return res.status(429).json({
-        error:
-          'We already sent several codes. Use the newest one, try again later, or post without email.'
+        error: 'Too many codes were requested. Try again in an hour, or post without email.'
       });
     }
-    res.set('Cache-Control', 'no-store').json({ sent: outcome === 'sent', challenge });
+    res.json({ sent: outcome === 'sent' });
   })
 );
 
@@ -446,14 +455,15 @@ app.post(
   '/api/email-codes/confirm',
   confirmLimiter,
   wrap(async (req, res) => {
-    const { email: typed, code: typedCode, challenge: typedChallenge } = req.body || {};
+    const { email: typed, code: typedCode, challenge } = req.body || {};
     const email = validateEmail(typed);
     const code = clean(typedCode, 20).replace(/ /g, '');
-    const challenge = clean(typedChallenge, 64);
     if (!email) return res.status(400).json({ error: 'email must be a valid email address' });
 
     const proof =
-      challenge && /^\d{6}$/.test(code) ? await emailCodes.confirm(email, challenge, code) : null;
+      validRequestKey(challenge) && /^\d{6}$/.test(code)
+        ? await emailCodes.confirm(email, challenge, code)
+        : null;
     if (!proof) {
       return res.status(400).json({
         error: 'That code is wrong or no longer works. Check it, or ask for a new one.'
@@ -481,28 +491,19 @@ app.post(
     }
 
     const imageUrl = req.file ? req.file.path : null;
-    const proof = value.contact_kind === 'email' && clean(req.body.email_proof, 64);
-    // No proof is fine: the report is posted and its address gets no email.
-    // A wrong one is not, as the reporter believes they will be emailed.
-    if (proof) {
-      let confirmed;
-      try {
-        confirmed = await emailCodes.isConfirmed(value.contact_info, proof);
-      } finally {
-        if (!confirmed) await discardUpload(req.file);
-      }
-      if (!confirmed) {
-        return res.status(400).json({
-          error: 'Please confirm your email address again.',
-          code: 'email_not_confirmed'
-        });
-      }
+    const isEmail = value.contact_kind === 'email';
+    const proof = isEmail && clean(req.body.email_proof, 64);
+    // Posting without email has to be asked for. Someone who merely sent no
+    // proof would wait for messages that never come.
+    if (isEmail && !proof && req.body.without_email !== '1') {
+      await discardUpload(req.file);
+      return res.status(400).json({ error: OUTDATED_PAGE });
     }
 
     let item;
     try {
       item = await store.createItem(db, {
-        contactConfirmed: Boolean(proof),
+        checkProof: proof ? (tx) => emailCodes.isConfirmed(value.contact_info, proof, tx) : null,
         value,
         imageUrl,
         requestKey: key,
@@ -513,6 +514,12 @@ app.post(
       // outcome is unknown the row may well exist, and an orphaned image is
       // cheaper than a live report whose photo was deleted.
       if (!err.uncertain) await discardUpload(req.file);
+      if (err instanceof store.EmailNotConfirmedError) {
+        return res.status(400).json({
+          error: 'Please confirm your email address again.',
+          code: 'email_not_confirmed'
+        });
+      }
       throw err;
     }
     // A replayed submission uploaded its photo a second time.
@@ -526,6 +533,7 @@ app.post(
       .json({
         message: 'Item reported successfully',
         id: item.id,
+        contact_confirmed: item.contactConfirmed,
         confirmation_email_sent: sent.has('REPORT_CONFIRMATION'),
         // Shown to the person who just posted, and to nobody else. Email was
         // once the only way to get it, so a report made with a phone number,
@@ -686,6 +694,8 @@ const sameSecret = (a, b) => {
  * in the database, spaced so that its attempts outlast a long outage (see
  * RETRY_MINUTES in lib/outbox.js). The totals are left out then, as they are
  * nobody else's business.
+ *
+ * The same job deletes the addresses kept with old codes.
  */
 app.get(
   '/api/cron/outbox',
@@ -696,6 +706,7 @@ app.get(
     if (secret && !sameSecret(req.get('authorization') || '', `Bearer ${secret}`)) {
       return res.status(401).json({ error: 'Unauthorized' });
     }
+    await purgeCodes();
     const totals = await outbox.drain();
     res.json(secret ? totals : { ok: true });
   })
@@ -770,6 +781,7 @@ if (require.main === module) {
 
   // No cron here, so a long-running server retries unsent email itself.
   const retryMail = setInterval(() => {
+    purgeCodes();
     outbox.drain().catch((err) => console.error('[outbox] drain failed', { message: err.message }));
   }, 5 * 60000);
 

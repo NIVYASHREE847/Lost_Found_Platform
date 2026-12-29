@@ -1,11 +1,11 @@
 -- Email addresses are confirmed with a code before anything else is sent to
 -- them. See lib/email-codes.js.
 
--- Added with 1 as the default, so reports made before this keep getting email,
--- and then switched to 0 for new ones.
+-- The default is 1, so that reports made before this keep getting email, as do
+-- those the previous version still accepts until the new one is deployed. The
+-- new version always sets the value itself.
 ALTER TABLE items
     ADD COLUMN contact_confirmed TINYINT(1) NOT NULL DEFAULT 1 AFTER contact_info;
-ALTER TABLE items ALTER COLUMN contact_confirmed SET DEFAULT 0;
 
 -- Migration 005 adds the remaining columns.
 CREATE TABLE IF NOT EXISTS email_codes (

@@ -151,8 +151,8 @@
   /**
    * fetch() with a timeout, which it lacks, and one automatic retry when the
    * connection drops or the server is unavailable. Repeating a POST is safe
-   * only because each one carries a request_key: the server recognises the
-   * second copy and returns the first result. A POST the server has answered
+   * only because each one carries a request_key, or a challenge if it asks for a
+   * code: the server recognises the second copy and returns the first result. A POST the server has answered
    * with a refusal is left to the visitor, as each one uses up some of the few
    * they are allowed.
    */
@@ -751,7 +751,8 @@
   ['input', 'change'].forEach((type) =>
     reportForm.addEventListener(type, (e) => {
       clearInvalid(e.target);
-      reportKey = null;
+      // The code is not part of the report.
+      if (e.target !== codeInput) reportKey = null;
     })
   );
 
@@ -759,24 +760,32 @@
      private link goes there, and a typing mistake would give it to a stranger. */
   const contactInput = $('contact_info');
   const codeField = $('email-code');
+  const codeEntry = $('code-entry');
   const codeInput = $('email-code-input');
   const codeHint = $('email-code-hint');
   const submitLabel = reportSubmit.textContent.trim();
-  let codeSentTo = null;
-  let challenge = null; // { address, value }, goes back with the code
+  // Both { address, value }, where the value is a secret that goes with the code:
+  // of a request the server has not answered yet, and of the last code sent.
+  let asking = null;
+  let challenge = null;
   let confirmedEmail = null; // { address, proof }, good for further reports too
   let skippedEmail = null; // address the reporter chose not to confirm
+  let fieldFor = null; // address the code field is shown for
 
   const typedAddress = () => contactInput.value.trim().toLowerCase();
 
-  function showCodeField(hint) {
+  function showCodeField(address, hint) {
+    const usable = challenge?.address === address;
+    fieldFor = address;
+    codeEntry.hidden = !usable;
     codeHint.textContent = hint;
     codeField.hidden = false;
-    reportSubmit.textContent = 'Confirm code and post';
+    reportSubmit.textContent = usable ? 'Confirm code and post' : submitLabel;
+    (usable ? codeInput : $('resend-code')).focus();
   }
 
   function hideCodeField() {
-    codeSentTo = null;
+    fieldFor = null;
     codeInput.value = '';
     clearInvalid(codeInput);
     codeField.hidden = true;
@@ -784,7 +793,7 @@
   }
 
   contactInput.addEventListener('input', () => {
-    if (!codeField.hidden && typedAddress() !== codeSentTo) hideCodeField();
+    if (!codeField.hidden && typedAddress() !== fieldFor) hideCodeField();
   });
 
   $('resend-code').addEventListener('click', () => {
@@ -807,35 +816,49 @@
       body: JSON.stringify(body)
     });
 
-  /** @returns {Promise<boolean>} false if no email can be sent at the moment */
+  /** Ask for a code, and show what to do next either way. */
   async function sendCode(address) {
     setStatus(reportStatus, 'Sending a code to your email address…', 'pending');
-    let error = 'We could not send a code. Send a new one, or post without email.';
+    // The same request until there is an answer, or a lost reply would lead to a
+    // second email with a different code.
+    if (asking?.address !== address) asking = { address, value: newRequestKey() };
+    let problem = 'We could not send a code. Try again, or post without email.';
     try {
-      const response = await postJson('/api/email-codes', { email: address });
+      const response = await postJson('/api/email-codes', {
+        email: address,
+        challenge: asking.value
+      });
       const data = await response.json().catch(() => ({}));
-      if (response.ok && data.sent === false) return false;
       if (response.ok && data.sent) {
-        challenge = { address, value: data.challenge };
-        error = null;
-      } else if (data.error) error = data.error;
+        challenge = asking;
+        problem = null;
+      } else if (data.error) {
+        problem = data.error;
+      }
+      if ('sent' in data || data.error) asking = null;
     } catch (err) {
       console.error('Code not sent:', err);
     }
 
-    codeSentTo = address;
+    if (!problem) {
+      showCodeField(
+        address,
+        `We sent a 6-digit code to ${address}. It works for 10 minutes. If you cannot find it, check your spam folder.`
+      );
+      setStatus(
+        reportStatus,
+        'Not posted yet. Enter the code we emailed you, then press the button again.',
+        'pending'
+      );
+      return;
+    }
     showCodeField(
-      error
-        ? 'A code works for 10 minutes, and only on the page that asked for it.'
-        : `We sent a 6-digit code to ${address}. It works for 10 minutes. If you cannot find it, check your spam folder.`
+      address,
+      challenge?.address === address
+        ? 'The last code we sent you still works, until 10 minutes after it was sent.'
+        : 'Without a confirmed email address, messages about your item appear only on your private page.'
     );
-    setStatus(
-      reportStatus,
-      error || 'Not posted yet. Enter the code we emailed you, then press the button again.',
-      error ? 'error' : 'pending'
-    );
-    codeInput.focus();
-    return true;
+    setStatus(reportStatus, 'Not posted yet. ' + problem, 'error');
   }
 
   /**
@@ -844,9 +867,10 @@
    */
   async function confirmEmail(address) {
     if (!EMAIL_RE.test(address) || skippedEmail === address) return '';
-    if (confirmedEmail && confirmedEmail.address === address) return confirmedEmail.proof;
-    if (codeSentTo !== address || challenge?.address !== address) {
-      return (await sendCode(address)) ? null : '';
+    if (confirmedEmail?.address === address) return confirmedEmail.proof;
+    if (fieldFor !== address || challenge?.address !== address) {
+      await sendCode(address);
+      return null;
     }
 
     const fail = (message) => {
@@ -946,7 +970,10 @@
       reportKey = reportKey || newRequestKey();
       const body = new FormData(reportForm);
       body.set('request_key', reportKey);
-      if (proof) body.set('email_proof', proof);
+      if (proof) {
+        body.set('email_proof', proof);
+        body.delete('without_email');
+      }
       const response = await request('/api/items', { method: 'POST', body });
       const data = await response.json().catch(() => ({}));
 
@@ -973,7 +1000,7 @@
       if (data.confirmation_email_sent) {
         posted +=
           ' We also emailed you your private link. If you cannot find it, check your spam folder.';
-      } else if (EMAIL_RE.test(address) && !proof) {
+      } else if (EMAIL_RE.test(address) && !data.contact_confirmed) {
         posted +=
           ' Your email address is not confirmed, so we will not email you. Messages appear only on your private page.';
       }

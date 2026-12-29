@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS email_codes (
     -- The inbox behind the address: a.b+c@gmail.com is ab@gmail.com.
     mailbox    VARCHAR(180) NOT NULL DEFAULT '',
     -- Of a secret held by the browser that asked, without which the code is useless.
-    challenge_hash CHAR(64) NOT NULL DEFAULT '',
+    challenge_hash CHAR(64) NOT NULL,
     -- As claims.submitter_hash.
     requester_hash CHAR(32) NULL,
     code_hash  CHAR(64)     NOT NULL,
@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS email_codes (
     attempts   INT          NOT NULL DEFAULT 0,
     created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_codes_email (email, created_at),
-    INDEX idx_codes_challenge (challenge_hash),
+    UNIQUE INDEX uq_codes_challenge (challenge_hash),
     INDEX idx_codes_created (created_at)
 );
 

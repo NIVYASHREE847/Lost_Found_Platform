@@ -167,7 +167,7 @@ test('an insert failure deletes the image too', async () => {
     const { app, state } = makeApp({ file, failQuery: true });
     await request(app)
       .post('/api/items')
-      .send({ ...validItem, email_proof })
+      .send({ ...validItem, email_proof, without_email: '1' })
       .expect(503);
     assert.deepEqual(state.destroyed, ['lost_found_platform/b']);
   }

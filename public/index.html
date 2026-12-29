@@ -456,20 +456,25 @@
                 </p>
               </div>
 
-              <!-- Shown by script.js after a code was emailed. The input has no name, so it is
+              <!-- script.js removes this once the address is confirmed. -->
+              <input type="hidden" name="without_email" value="1" />
+
+              <!-- Shown by script.js after it asked for a code. The input has no name, so it is
                    not part of the report. -->
               <div class="field" id="email-code" hidden>
-                <label for="email-code-input">Code from our email</label>
-                <input
-                  type="text"
-                  id="email-code-input"
-                  inputmode="numeric"
-                  autocomplete="one-time-code"
-                  maxlength="7"
-                  placeholder="123456"
-                  aria-describedby="email-code-hint"
-                />
-                <span class="error-message">Please enter the 6 digits from our email.</span>
+                <div id="code-entry">
+                  <label class="field-label" for="email-code-input">Code from our email</label>
+                  <input
+                    type="text"
+                    id="email-code-input"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    maxlength="7"
+                    placeholder="123456"
+                    aria-describedby="email-code-hint"
+                  />
+                  <span class="error-message">Please enter the 6 digits from our email.</span>
+                </div>
                 <p class="hint" id="email-code-hint"></p>
                 <div class="code-actions">
                   <button type="button" class="btn btn--ghost btn--sm" id="resend-code">
@@ -621,6 +626,6 @@
          Leaflet build in public/vendor, which is same-origin and so cannot be
          taken out by a CDN outage. -->
     <script defer src="map.js?v=2"></script>
-    <script defer src="script.js?v=11"></script>
+    <script defer src="script.js?v=12"></script>
   </body>
 </html>

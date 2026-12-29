@@ -219,15 +219,14 @@ function execute(state, text, params) {
     state.codes = codes.filter((c) => age(c) < 86400000);
     return { affectedRows: codes.length - state.codes.length };
   }
-  if (/^DELETE FROM email_codes WHERE id = \?/.test(text)) {
-    state.codes = codes.filter((c) => c.id !== params[0]);
+  if (/^DELETE FROM email_codes WHERE challenge_hash/.test(text)) {
+    state.codes = codes.filter((c) => c.challenge_hash !== params[0] || c.code_hash !== params[1]);
     return { affectedRows: codes.length - state.codes.length };
   }
   if (/^INSERT INTO email_codes/.test(text)) {
-    const [email, mailbox, challenge_hash, requester_hash, code_hash] = params;
-    const id = Math.max(0, ...codes.map((c) => c.id)) + 1;
+    const [challenge_hash, code_hash, email, mailbox, requester_hash] = params;
+    if (codes.some((c) => c.challenge_hash === challenge_hash)) throw duplicate();
     codes.push({
-      id,
       email,
       mailbox,
       challenge_hash,
@@ -237,13 +236,26 @@ function execute(state, text, params) {
       attempts: 0,
       created_at: Date.now()
     });
-    return { insertId: id };
+    return {};
   }
-  if (/^SELECT COUNT\(\*\) AS today/.test(text)) {
-    const [mailbox, requester] = params;
-    const recent = codes.filter((c) => c.mailbox === mailbox && age(c) < 3600000);
-    const visitor = codes.filter((c) => c.requester_hash === requester);
-    return [{ today: codes.length, recent: String(recent.length), visitor: visitor.length }];
+  if (/^SELECT email, code_hash/.test(text)) {
+    return codes
+      .filter((c) => c.challenge_hash === params[0])
+      .map((c) => ({ email: c.email, code_hash: c.code_hash, fresh: age(c) < 600000 ? 1 : 0 }));
+  }
+  if (/^SELECT COUNT\(\*\) AS everyone/.test(text)) {
+    const [requester, mailbox] = params;
+    const kept = codes.filter((c) => age(c) < 86400000);
+    const inbox = kept.filter((c) => c.mailbox === mailbox && age(c) < 3600000);
+    const own = (c) => c.requester_hash === requester;
+    return [
+      {
+        everyone: kept.length,
+        visitor: kept.filter(own).length,
+        inbox: inbox.length,
+        own: inbox.filter(own).length
+      }
+    ];
   }
   if (/^UPDATE email_codes SET attempts/.test(text)) {
     const [email, challenge] = params;
@@ -342,7 +354,7 @@ function fakePool(state) {
  * @param {object} [options]
  * @param {object[]} [options.items] reports that already exist
  * @param {object[]} [options.faults] see fakePool
- * @param {'ok'|'fail'|'off'} [options.mail] how the mail server behaves
+ * @param {'ok'|'fail'|'slow'|'off'} [options.mail] how the mail server behaves
  */
 function makeApp({
   items = [],
@@ -407,6 +419,7 @@ function makeApp({
     ...realMailer,
     configured: mail !== 'off',
     send: async (msg) => {
+      if (state.mail === 'slow') return { sent: false, reason: 'send_failed', uncertain: true };
       if (state.mail !== 'ok') return { sent: false, reason: 'send_failed' };
       state.sent.push(msg);
       return { sent: true, id: 'test' };

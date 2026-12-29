@@ -41,31 +41,32 @@ emailed to them, so the messages wait on the page.
 
 ## API
 
-| Method | Path                            | Purpose                                                                                                  |
-| ------ | ------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `GET`  | `/api/health`                   | 200 when the database answers and is migrated, otherwise 503                                             |
-| `GET`  | `/api/config`                   | Which map provider the page should use, and the browser key if there is one                              |
-| `GET`  | `/api/items`                    | Open items. Excludes `contact_info` and `resolve_token`                                                  |
-| `POST` | `/api/email-codes`              | Email a 6-digit code to `email` and return a `challenge`. `sent: false` means email is not working. JSON |
-| `POST` | `/api/email-codes/confirm`      | Exchange `email`, `challenge` and `code` for an `email_proof`, valid for a day. JSON                     |
-| `POST` | `/api/items`                    | Report an item. `multipart/form-data` with an `image` field                                              |
-| `POST` | `/api/items/:id/claim`          | Send a message to the reporter. JSON                                                                     |
-| `GET`  | `/api/items/:id/resolve?token=` | The reporter's private page: messages received, and a button to close                                    |
-| `POST` | `/api/items/:id/resolve`        | Close a report. Takes the same `token`                                                                   |
-| `GET`  | `/api/cron/outbox`              | Send email that is still queued. Needs `Authorization: Bearer $CRON_SECRET` if that is set               |
+| Method | Path                            | Purpose                                                                                    |
+| ------ | ------------------------------- | ------------------------------------------------------------------------------------------ |
+| `GET`  | `/api/health`                   | 200 when the database answers and is migrated, otherwise 503                               |
+| `GET`  | `/api/config`                   | Which map provider the page should use, and the browser key if there is one                |
+| `GET`  | `/api/items`                    | Open items. Excludes `contact_info` and `resolve_token`                                    |
+| `POST` | `/api/email-codes`              | Email a 6-digit code to `email`. `challenge` is a new version 4 UUID, kept secret. JSON    |
+| `POST` | `/api/email-codes/confirm`      | Exchange `email`, `challenge` and `code` for an `email_proof`, valid for a day. JSON       |
+| `POST` | `/api/items`                    | Report an item. `multipart/form-data` with an `image` field                                |
+| `POST` | `/api/items/:id/claim`          | Send a message to the reporter. JSON                                                       |
+| `GET`  | `/api/items/:id/resolve?token=` | The reporter's private page: messages received, and a button to close                      |
+| `POST` | `/api/items/:id/resolve`        | Close a report. Takes the same `token`                                                     |
+| `GET`  | `/api/cron/outbox`              | Send email that is still queued. Needs `Authorization: Bearer $CRON_SECRET` if that is set |
 
 Both submissions accept an optional `request_key`, a version 4 UUID. Sending the
 same key and content again returns the first result instead of storing a second
 copy, so a client that lost the reply can simply repeat the request.
 
-A report with an email address needs the matching `email_proof` to receive email.
-Without one it is posted all the same, and nothing is ever sent to that address.
+A report with an email address needs either the matching `email_proof`, or
+`without_email=1`, and then nothing is ever sent to that address.
 The confirmation contains the private link, so a mistyped address would otherwise
 give a stranger control of the report.
 
 Rate limits: 5 reports, 10 claims and 6 codes per 15 minutes per IP, 120 reads per
-minute. One inbox gets at most 3 codes an hour, and one visitor 30 a day. The last
-limit holds across server instances only if `IP_SALT` is set.
+minute. Codes are also counted in the database: 3 an hour from one visitor to one
+inbox, 10 an hour to one inbox, 20 a day for one visitor and 300 a day in all.
+Visitors are recognised across server instances only if `IP_SALT` is set.
 
 ---
 
@@ -105,7 +106,7 @@ placeholder values.
 | `EMAIL_SERVICE`         | no       | Default `gmail`                                                                         |
 | `PUBLIC_BASE_URL`       | prod     | Base URL for private links in email; email is held until it is known                    |
 | `CORS_ORIGIN`           | no       | Lock the browser API to one origin. Unset allows any                                    |
-| `IP_SALT`               | no       | Salts the stored hash of claimant IPs. Random per instance if unset                     |
+| `IP_SALT`               | no       | Salts the stored hashes of visitor IPs. Random per instance if unset                    |
 | `CRON_SECRET`           | no       | Restricts the email retry route to Vercel Cron                                          |
 | `PORT`                  | no       | Default `3000`                                                                          |
 
@@ -269,6 +270,9 @@ casual scripted abuse but is not a hard global cap. For a real one, back
   contact details and rate-limits submissions, but does not prove ownership.
   Emails tell reporters to ask for proof before handing anything over.
 - **Rate limiting is per-instance.** See above.
+- **Codes can be used up.** Someone with many IP addresses can request all codes
+  of a day. Reports can then still be posted, but only without email. A bot check
+  before sending would prevent that.
 - **No moderation queue.** Nothing screens uploaded images or text.
 
 ## Licence

@@ -61,6 +61,11 @@ test('map tiles are requested with a referrer, as OpenStreetMap requires', () =>
   assert.match(read('map.js'), /tileLayer\(OSM_TILES, \{[^}]*referrerPolicy: 'origin'/);
 });
 
+test('the report form asks for no email unless its script confirms the address', () => {
+  assert.match(read('index.html'), /<input type="hidden" name="without_email" value="1"/);
+  assert.match(read('script.js'), /body\.delete\('without_email'\)/);
+});
+
 test('both font subsets are precached', () => {
   const sw = read('sw.js');
   assert.match(sw, /outfit-latin\.woff2/);

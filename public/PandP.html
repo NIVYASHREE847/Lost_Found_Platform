@@ -74,7 +74,8 @@
         <h3>Information we collect automatically</h3>
         <ul>
           <li>
-            <strong>A one-way hash of your IP address</strong>, stored against claims only. It is
+            <strong>A one-way hash of your IP address</strong>, stored with claims, and for up to two
+            days with requests for a code that confirms an email address. It is
             salted and truncated, which is enough to spot a pattern of abuse but not enough to
             identify you or recover the original address.
           </li>
@@ -103,7 +104,7 @@
           </li>
           <li>
             To check that an email address is yours before we send anything about a report to it. We
-            email it a code, and delete our record of that code and address after about a day.
+            email it a code, and delete our record of that code and address within two days.
           </li>
           <li>To forward a claimant's message to the person who reported the item.</li>
           <li>To rate-limit and investigate abuse.</li>
