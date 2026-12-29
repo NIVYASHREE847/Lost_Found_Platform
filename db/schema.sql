@@ -87,12 +87,19 @@ CREATE TABLE IF NOT EXISTS email_outbox (
 CREATE TABLE IF NOT EXISTS email_codes (
     id         INT AUTO_INCREMENT PRIMARY KEY,
     email      VARCHAR(180) NOT NULL,
+    -- The inbox behind the address: a.b+c@gmail.com is ab@gmail.com.
+    mailbox    VARCHAR(180) NOT NULL DEFAULT '',
+    -- Of a secret held by the browser that asked, without which the code is useless.
+    challenge_hash CHAR(64) NOT NULL DEFAULT '',
+    -- As claims.submitter_hash.
+    requester_hash CHAR(32) NULL,
     code_hash  CHAR(64)     NOT NULL,
     -- Of the proof handed out for the code, which reports are submitted with.
     proof_hash CHAR(64)     NULL,
     attempts   INT          NOT NULL DEFAULT 0,
     created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_codes_email (email, created_at),
+    INDEX idx_codes_challenge (challenge_hash),
     INDEX idx_codes_created (created_at)
 );
 

@@ -218,34 +218,44 @@ step('codes: guesses, limits and expiry', async () => {
   const wrong = () => (sent.at(-1) === '000000' ? '000001' : '000000');
 
   // Six together: however they interleave, no more than three may go out.
-  const outcomes = await Promise.all(Array.from({ length: 6 }, () => codes.send(email)));
-  assert.equal(outcomes.filter((o) => o === 'sent').length, sent.length);
+  const results = await Promise.all(Array.from({ length: 6 }, () => codes.send(email)));
+  assert.equal(results.filter((r) => r.outcome === 'sent').length, sent.length);
   assert.ok(sent.length <= 3, `${sent.length} codes were sent`);
   await db.query('DELETE FROM email_codes');
 
-  assert.equal(await codes.send(email), 'sent');
-  assert.equal(await codes.confirm(email, wrong()), null);
-  assert.equal(await codes.confirm('other@example.com', sent.at(-1)), null);
-  const proof = await codes.confirm('someone@EXAMPLE.com', sent.at(-1));
+  const first = await codes.send(email);
+  assert.equal(await codes.confirm(email, first.challenge, wrong()), null);
+  assert.equal(await codes.confirm('other@example.com', first.challenge, sent.at(-1)), null);
+  assert.equal(await codes.confirm(email, token(), sent.at(-1)), null);
+  const proof = await codes.confirm('someone@EXAMPLE.com', first.challenge, sent.at(-1));
   assert.equal(await codes.isConfirmed(email, proof), true);
   assert.equal(await codes.isConfirmed('other@example.com', proof), false);
   assert.equal(await codes.isConfirmed(email, token()), false);
 
-  assert.equal(await codes.send(email), 'sent');
-  await Promise.all(Array.from({ length: 5 }, () => codes.confirm(email, wrong())));
-  assert.equal(await codes.confirm(email, sent.at(-1)), null, 'a sixth guess was accepted');
+  const second = await codes.send(email);
+  await Promise.all(
+    Array.from({ length: 5 }, () => codes.confirm(email, second.challenge, wrong()))
+  );
+  assert.equal(await codes.confirm(email, second.challenge, sent.at(-1)), null, 'a sixth guess');
 
+  const third = await codes.send(email);
   await db.query('UPDATE email_codes SET created_at = CURRENT_TIMESTAMP - INTERVAL 11 MINUTE');
-  assert.equal(await codes.send(email), 'sent');
-  await db.query('UPDATE email_codes SET created_at = CURRENT_TIMESTAMP - INTERVAL 11 MINUTE');
-  assert.equal(await codes.confirm(email, sent.at(-1)), null, 'an old code was accepted');
+  assert.equal(await codes.confirm(email, third.challenge, sent.at(-1)), null, 'an old code');
   assert.equal(await codes.isConfirmed(email, proof), true);
-  assert.equal(await codes.send(email), 'limited');
+  assert.equal((await codes.send(email)).outcome, 'limited');
+
+  await db.query('UPDATE email_codes SET requester_hash = ?', ['v'.repeat(32)]);
+  await db.query(
+    `INSERT INTO email_codes (email, mailbox, requester_hash, code_hash)
+     SELECT 'x@example.com', 'x@example.com', requester_hash, '' FROM email_codes a, (SELECT 1 FROM email_codes) b, (SELECT 1 FROM email_codes) c`
+  );
+  assert.equal((await codes.send('new@example.com', 'v'.repeat(32))).outcome, 'limited');
+  assert.equal((await codes.send('new@example.com', 'w'.repeat(32))).outcome, 'sent');
 
   await db.query('UPDATE email_codes SET created_at = CURRENT_TIMESTAMP - INTERVAL 25 HOUR');
   assert.equal(await codes.isConfirmed(email, proof), false);
   working = false;
-  assert.equal(await codes.send(email), 'unavailable');
+  assert.equal((await codes.send(email)).outcome, 'unavailable');
   assert.equal(await count('email_codes'), 0);
 });
 

@@ -428,14 +428,14 @@ app.post(
     const email = validateEmail((req.body || {}).email);
     if (!email) return res.status(400).json({ error: 'email must be a valid email address' });
 
-    const outcome = await emailCodes.send(email);
+    const { outcome, challenge } = await emailCodes.send(email, hashIp(req.ip));
     if (outcome === 'limited') {
       return res.status(429).json({
         error:
-          'We already sent several codes to this address. Use the newest one, try again in an hour, or post without email.'
+          'We already sent several codes. Use the newest one, try again later, or post without email.'
       });
     }
-    res.json({ sent: outcome === 'sent' });
+    res.set('Cache-Control', 'no-store').json({ sent: outcome === 'sent', challenge });
   })
 );
 
@@ -444,12 +444,14 @@ app.post(
   '/api/email-codes/confirm',
   confirmLimiter,
   wrap(async (req, res) => {
-    const { email: typed, code: typedCode } = req.body || {};
+    const { email: typed, code: typedCode, challenge: typedChallenge } = req.body || {};
     const email = validateEmail(typed);
     const code = clean(typedCode, 20).replace(/ /g, '');
+    const challenge = clean(typedChallenge, 64);
     if (!email) return res.status(400).json({ error: 'email must be a valid email address' });
 
-    const proof = /^\d{6}$/.test(code) ? await emailCodes.confirm(email, code) : null;
+    const proof =
+      challenge && /^\d{6}$/.test(code) ? await emailCodes.confirm(email, challenge, code) : null;
     if (!proof) {
       return res.status(400).json({
         error: 'That code is wrong or no longer works. Check it, or ask for a new one.'

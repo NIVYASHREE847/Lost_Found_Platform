@@ -7,7 +7,7 @@ ALTER TABLE items
     ADD COLUMN contact_confirmed TINYINT(1) NOT NULL DEFAULT 1 AFTER contact_info;
 ALTER TABLE items ALTER COLUMN contact_confirmed SET DEFAULT 0;
 
--- Identical to the definition in db/schema.sql.
+-- Migration 005 adds the remaining columns.
 CREATE TABLE IF NOT EXISTS email_codes (
     id         INT AUTO_INCREMENT PRIMARY KEY,
     email      VARCHAR(180) NOT NULL,

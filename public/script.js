@@ -125,7 +125,7 @@
     input.removeAttribute('aria-invalid');
   }
 
-  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
+  const EMAIL_RE = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i; // as lib/validate.js
   const PHONE_RE = /^\+?[\d\s().-]{7,20}$/;
   const isContact = (v) => EMAIL_RE.test(v) || PHONE_RE.test(v);
 
@@ -763,6 +763,7 @@
   const codeHint = $('email-code-hint');
   const submitLabel = reportSubmit.textContent.trim();
   let codeSentTo = null;
+  let challenge = null; // { address, value }, goes back with the code
   let confirmedEmail = null; // { address, proof }, good for further reports too
   let skippedEmail = null; // address the reporter chose not to confirm
 
@@ -814,8 +815,10 @@
       const response = await postJson('/api/email-codes', { email: address });
       const data = await response.json().catch(() => ({}));
       if (response.ok && data.sent === false) return false;
-      if (response.ok && data.sent) error = null;
-      else if (data.error) error = data.error;
+      if (response.ok && data.sent) {
+        challenge = { address, value: data.challenge };
+        error = null;
+      } else if (data.error) error = data.error;
     } catch (err) {
       console.error('Code not sent:', err);
     }
@@ -823,7 +826,7 @@
     codeSentTo = address;
     showCodeField(
       error
-        ? 'An earlier code still works for 10 minutes after it was sent.'
+        ? 'A code works for 10 minutes, and only on the page that asked for it.'
         : `We sent a 6-digit code to ${address}. It works for 10 minutes. If you cannot find it, check your spam folder.`
     );
     setStatus(
@@ -842,7 +845,9 @@
   async function confirmEmail(address) {
     if (!EMAIL_RE.test(address) || skippedEmail === address) return '';
     if (confirmedEmail && confirmedEmail.address === address) return confirmedEmail.proof;
-    if (codeSentTo !== address) return (await sendCode(address)) ? null : '';
+    if (codeSentTo !== address || challenge?.address !== address) {
+      return (await sendCode(address)) ? null : '';
+    }
 
     const fail = (message) => {
       markInvalid(codeInput, message);
@@ -855,7 +860,11 @@
 
     setStatus(reportStatus, 'Checking the code…', 'pending');
     try {
-      const response = await postJson('/api/email-codes/confirm', { email: address, code });
+      const response = await postJson('/api/email-codes/confirm', {
+        email: address,
+        challenge: challenge.value,
+        code
+      });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.email_proof) {
         return fail(data.error || 'We could not check the code. Please try again.');

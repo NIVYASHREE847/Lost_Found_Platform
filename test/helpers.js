@@ -224,24 +224,44 @@ function execute(state, text, params) {
     return { affectedRows: codes.length - state.codes.length };
   }
   if (/^INSERT INTO email_codes/.test(text)) {
-    const [email, code_hash] = params;
+    const [email, mailbox, challenge_hash, requester_hash, code_hash] = params;
     const id = Math.max(0, ...codes.map((c) => c.id)) + 1;
-    codes.push({ id, email, code_hash, proof_hash: null, attempts: 0, created_at: Date.now() });
+    codes.push({
+      id,
+      email,
+      mailbox,
+      challenge_hash,
+      requester_hash,
+      code_hash,
+      proof_hash: null,
+      attempts: 0,
+      created_at: Date.now()
+    });
     return { insertId: id };
   }
   if (/^SELECT COUNT\(\*\) AS today/.test(text)) {
-    const recent = codes.filter((c) => c.email === params[0] && age(c) < 3600000);
-    return [{ today: codes.length, recent: String(recent.length) }];
+    const [mailbox, requester] = params;
+    const recent = codes.filter((c) => c.mailbox === mailbox && age(c) < 3600000);
+    const visitor = codes.filter((c) => c.requester_hash === requester);
+    return [{ today: codes.length, recent: String(recent.length), visitor: visitor.length }];
   }
   if (/^UPDATE email_codes SET attempts/.test(text)) {
-    const mine = codes.filter((c) => c.email === params[0] && age(c) < 600000);
+    const [email, challenge] = params;
+    const mine = codes.filter(
+      (c) => c.email === email && c.challenge_hash === challenge && age(c) < 600000
+    );
     mine.forEach((c) => (c.attempts += 1));
     return { affectedRows: mine.length };
   }
   if (/^UPDATE email_codes SET proof_hash/.test(text)) {
-    const [proof_hash, email, code_hash] = params;
+    const [proof_hash, email, challenge, code_hash] = params;
     const mine = codes.filter(
-      (c) => c.email === email && c.code_hash === code_hash && c.attempts <= 5 && age(c) < 600000
+      (c) =>
+        c.email === email &&
+        c.challenge_hash === challenge &&
+        c.code_hash === code_hash &&
+        c.attempts <= 5 &&
+        age(c) < 600000
     );
     mine.forEach((c) => (c.proof_hash = proof_hash));
     return { affectedRows: mine.length };

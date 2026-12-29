@@ -41,18 +41,18 @@ emailed to them, so the messages wait on the page.
 
 ## API
 
-| Method | Path                            | Purpose                                                                                    |
-| ------ | ------------------------------- | ------------------------------------------------------------------------------------------ |
-| `GET`  | `/api/health`                   | 200 when the database answers and is migrated, otherwise 503                               |
-| `GET`  | `/api/config`                   | Which map provider the page should use, and the browser key if there is one                |
-| `GET`  | `/api/items`                    | Open items. Excludes `contact_info` and `resolve_token`                                    |
-| `POST` | `/api/email-codes`              | Email a 6-digit code to `email`. `sent: false` means email is not working. JSON            |
-| `POST` | `/api/email-codes/confirm`      | Exchange `email` and `code` for an `email_proof`, valid for a day. JSON                    |
-| `POST` | `/api/items`                    | Report an item. `multipart/form-data` with an `image` field                                |
-| `POST` | `/api/items/:id/claim`          | Send a message to the reporter. JSON                                                       |
-| `GET`  | `/api/items/:id/resolve?token=` | The reporter's private page: messages received, and a button to close                      |
-| `POST` | `/api/items/:id/resolve`        | Close a report. Takes the same `token`                                                     |
-| `GET`  | `/api/cron/outbox`              | Send email that is still queued. Needs `Authorization: Bearer $CRON_SECRET` if that is set |
+| Method | Path                            | Purpose                                                                                                  |
+| ------ | ------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `GET`  | `/api/health`                   | 200 when the database answers and is migrated, otherwise 503                                             |
+| `GET`  | `/api/config`                   | Which map provider the page should use, and the browser key if there is one                              |
+| `GET`  | `/api/items`                    | Open items. Excludes `contact_info` and `resolve_token`                                                  |
+| `POST` | `/api/email-codes`              | Email a 6-digit code to `email` and return a `challenge`. `sent: false` means email is not working. JSON |
+| `POST` | `/api/email-codes/confirm`      | Exchange `email`, `challenge` and `code` for an `email_proof`, valid for a day. JSON                     |
+| `POST` | `/api/items`                    | Report an item. `multipart/form-data` with an `image` field                                              |
+| `POST` | `/api/items/:id/claim`          | Send a message to the reporter. JSON                                                                     |
+| `GET`  | `/api/items/:id/resolve?token=` | The reporter's private page: messages received, and a button to close                                    |
+| `POST` | `/api/items/:id/resolve`        | Close a report. Takes the same `token`                                                                   |
+| `GET`  | `/api/cron/outbox`              | Send email that is still queued. Needs `Authorization: Bearer $CRON_SECRET` if that is set               |
 
 Both submissions accept an optional `request_key`, a version 4 UUID. Sending the
 same key and content again returns the first result instead of storing a second
@@ -64,7 +64,8 @@ The confirmation contains the private link, so a mistyped address would otherwis
 give a stranger control of the report.
 
 Rate limits: 5 reports, 10 claims and 6 codes per 15 minutes per IP, 120 reads per
-minute. One address gets at most 3 codes an hour.
+minute. One inbox gets at most 3 codes an hour, and one visitor 30 a day. The last
+limit holds across server instances only if `IP_SALT` is set.
 
 ---
 
