@@ -742,7 +742,9 @@
 
       setStatus(
         reportStatus,
-        data.confirmation_email_sent ? 'Posted. We also emailed you your private link.' : 'Posted.',
+        data.confirmation_email_sent
+          ? 'Posted. We also emailed you your private link. If you cannot find it, check your spam folder.'
+          : 'Posted.',
         'success'
       );
       if (data.manage_url) showManageLink(data.manage_url);

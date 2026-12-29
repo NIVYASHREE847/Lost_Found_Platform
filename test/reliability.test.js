@@ -518,6 +518,27 @@ test('an item name reaches the subject as typed and cannot add a header', async 
   }
 });
 
+test('every email has a plain text version with the link and the text as typed', () => {
+  const mailer = require('../lib/mailer');
+  const url = 'https://lost.example/api/items/1/resolve?token=abc';
+  const it = {
+    ...item,
+    item_name: 'keys & <wallet>',
+    message: 'I wrote &lt; on it',
+    claimant_contact: 'owner@example.com'
+  };
+
+  for (const mail of [mailer.reportConfirmation(it, url), mailer.claimNotification(it, it, url)]) {
+    const text = mailer.plainText(mail.html);
+    assert.ok(text.split(/\s/).includes(url), text);
+    assert.ok(text.includes('keys & <wallet>'), text);
+    assert.ok(mail.html.includes(`>${url}</a>`), 'the link must show where it goes');
+  }
+  const claimText = mailer.plainText(mailer.claimNotification(it, it, url).html);
+  assert.ok(claimText.includes('I wrote &lt; on it'), claimText);
+  assert.ok(!/<\/?(p|a|div|strong|br)\b/.test(claimText), claimText);
+});
+
 test('health names the missing mail settings, never their values', async () => {
   const names = ['EMAIL_USER', 'EMAIL_PASS'];
   const before = names.map((name) => process.env[name]);
