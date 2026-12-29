@@ -494,6 +494,30 @@ test('health is 503 when the database is down or not migrated', async () => {
   assert.deepEqual([old.body.ok, old.body.database, old.body.schema], [false, true, false]);
 });
 
+test('an item name reaches the subject as typed and cannot add a header', async () => {
+  const mailer = require('../lib/mailer');
+  const transport = require('nodemailer').createTransport({ streamTransport: true, buffer: true });
+  const named = (item_name) => ({ ...item, item_name, message: 'Mine', claimant_contact: 'x' });
+  const url = 'https://lost.example/';
+
+  for (const render of [
+    (it) => mailer.claimNotification(it, it, url),
+    (it) => mailer.claimReceipt(it)
+  ]) {
+    const mail = render(named('keys & <wallet>'));
+    assert.ok(mail.subject.endsWith('keys & <wallet>'), mail.subject);
+    assert.ok(mail.html.includes('keys &amp; &lt;wallet&gt;'), 'the body must stay escaped');
+
+    const { message } = await transport.sendMail({
+      from: 'site@example.com',
+      to: 'finder@example.com',
+      ...render(named('keys\r\nBcc: victim@example.com'))
+    });
+    const headers = message.toString().split('\r\n\r\n')[0];
+    assert.ok(!/^Bcc:/im.test(headers), headers);
+  }
+});
+
 test('health names the missing mail settings, never their values', async () => {
   const names = ['EMAIL_USER', 'EMAIL_PASS'];
   const before = names.map((name) => process.env[name]);
