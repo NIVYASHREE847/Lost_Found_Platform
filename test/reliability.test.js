@@ -355,7 +355,9 @@ test('production holds email until it knows its own address', async () => {
       held.state.outbox.map((r) => r.attempts),
       [0, 0]
     );
-    assert.equal((await request(held.app).get('/api/health')).body.mail, false);
+    const health = (await request(held.app).get('/api/health')).body;
+    assert.equal(health.mail, false);
+    assert.deepEqual(health.mail_missing, ['PUBLIC_BASE_URL']);
 
     process.env.PUBLIC_BASE_URL = 'https://lost.example/';
     const ready = makeApp({ items: [item] });
@@ -490,6 +492,29 @@ test('health is 503 when the database is down or not migrated', async () => {
     .get('/api/health')
     .expect(503);
   assert.deepEqual([old.body.ok, old.body.database, old.body.schema], [false, true, false]);
+});
+
+test('health names the missing mail settings, never their values', async () => {
+  const names = ['EMAIL_USER', 'EMAIL_PASS'];
+  const before = names.map((name) => process.env[name]);
+  process.env.EMAIL_USER = 'sender@example.com';
+  delete process.env.EMAIL_PASS;
+  try {
+    const off = await request(makeApp({ mail: 'off' }).app)
+      .get('/api/health')
+      .expect(200);
+    assert.deepEqual(off.body.mail_missing, ['EMAIL_PASS']);
+    assert.ok(!off.text.includes('sender@example.com'));
+
+    const on = await request(makeApp().app).get('/api/health').expect(200);
+    assert.equal(on.body.mail, true);
+    assert.ok(!('mail_missing' in on.body));
+  } finally {
+    names.forEach((name, i) => {
+      if (before[i] === undefined) delete process.env[name];
+      else process.env[name] = before[i];
+    });
+  }
 });
 
 test('the salt is not derived from the database password', async () => {

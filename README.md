@@ -102,7 +102,8 @@ placeholder values.
 
 If `EMAIL_USER`/`EMAIL_PASS` are absent the app still runs. Email stays queued in
 the database and goes out once they are set; until then reporters read their
-messages on their private page. `/api/health` shows `"mail": false`.
+messages on their private page. `/api/health` shows `"mail": false` and
+lists the missing settings in `mail_missing`.
 
 ### Maps
 

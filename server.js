@@ -291,6 +291,12 @@ const reportUrl = (base, id, token) =>
   `${base.replace(/\/+$/, '')}/api/items/${id}/resolve?token=${token}`;
 
 const mailReady = mailer.configured && Boolean(emailBaseUrl);
+// Names only, never values. Shown by the health check, as "no email" is all
+// that can be seen from outside, and it has three possible causes.
+const mailMissing = [
+  ...(mailer.configured ? [] : ['EMAIL_USER', 'EMAIL_PASS'].filter((name) => !process.env[name])),
+  ...(emailBaseUrl ? [] : ['PUBLIC_BASE_URL'])
+];
 const outbox = createOutbox({
   db,
   mailer,
@@ -367,9 +373,14 @@ app.get(
     }
     const ok = database && schema;
     res.set('Cache-Control', 'no-store');
-    res
-      .status(ok ? 200 : 503)
-      .json({ ok, database, schema, mail: mailReady, uploads: uploadsConfigured });
+    res.status(ok ? 200 : 503).json({
+      ok,
+      database,
+      schema,
+      mail: mailReady,
+      ...(mailReady ? {} : { mail_missing: mailMissing }),
+      uploads: uploadsConfigured
+    });
   })
 );
 
