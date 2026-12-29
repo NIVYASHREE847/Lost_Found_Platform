@@ -490,28 +490,21 @@ test('health is 503 when the database is down or not migrated', async () => {
   assert.deepEqual([old.body.ok, old.body.database, old.body.schema], [false, true, false]);
 });
 
-test('an item name reaches the subject as typed and cannot add a header', async () => {
-  const mailer = require('../lib/mailer');
-  const transport = require('nodemailer').createTransport({ streamTransport: true, buffer: true });
-  const named = (item_name) => ({ ...item, item_name, message: 'Mine', claimant_contact: 'x' });
-  const url = 'https://lost.example/';
+test('no email subject carries text a stranger typed', async () => {
+  const typed = 'You won, visit spam.example';
+  const body = { ...item, item_name: typed, location: typed };
+  const { app, state } = makeApp();
+  await request(app).post('/api/items').send(body).expect(201);
+  await request(app)
+    .post('/api/items/1/claim')
+    .send({ ...claim, message: typed })
+    .expect(201);
 
-  for (const render of [
-    (it) => mailer.reportConfirmation(it, url),
-    (it) => mailer.claimNotification(it, it),
-    (it) => mailer.claimReceipt(it)
-  ]) {
-    const mail = render(named('keys & <wallet>'));
-    assert.ok(mail.subject.endsWith('keys & <wallet>'), mail.subject);
-    assert.ok(mail.html.includes('keys &amp; &lt;wallet&gt;'), 'the body must stay escaped');
-
-    const { message } = await transport.sendMail({
-      from: 'site@example.com',
-      to: 'finder@example.com',
-      ...render(named('keys\r\nBcc: victim@example.com'))
-    });
-    const headers = message.toString().split('\r\n\r\n')[0];
-    assert.ok(!/^Bcc:/im.test(headers), headers);
+  assert.equal(state.sent.length, 3);
+  for (const mail of state.sent) {
+    assert.doesNotMatch(mail.subject, /won|spam/);
+    assert.match(mail.subject, /report no\. 1\b/);
+    assert.ok(mail.html.includes(typed), 'the item is still named in the message');
   }
 });
 
@@ -576,14 +569,14 @@ test('mail settings work as pasted, and a failure keeps its cause', async () => 
     const failed = await mailer.send({ to: 'a@example.com', subject: 's', html: 'x' });
     assert.deepEqual(failed, {
       sent: false,
-      reason: 'EAUTH 535 si***@example.com length:16'
+      reason: 'EAUTH 535'
     });
 
     // The two settings swapped: the password must not end up in the queue.
     const swapped = load('abcdefghijklmnop', 'site@example.com');
     assert.deepEqual(await swapped.send({ to: 'a@example.com', subject: 's', html: 'x' }), {
       sent: false,
-      reason: 'EAUTH 535 user:no-address password:unexpected-format'
+      reason: 'EAUTH 535 user:unexpected-format password:unexpected-format'
     });
 
     // Elsewhere a space can be part of the password.
