@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const request = require('supertest');
-const { makeApp } = require('./helpers');
+const { makeApp, PROOF } = require('./helpers');
 
 const validItem = {
   type: 'FOUND',
@@ -10,6 +10,7 @@ const validItem = {
   date_found_lost: '2026-09-01',
   time_found_lost: '14:30',
   contact_info: 'finder@example.com',
+  email_proof: PROOF,
   unique_identifiers: 'Bent spoke'
 };
 
@@ -160,11 +161,16 @@ test('a rejected report deletes the image it already uploaded', async () => {
 
 test('an insert failure deletes the image too', async () => {
   const file = { path: 'https://res.cloudinary.com/x/b.jpg', filename: 'lost_found_platform/b' };
-  const { app, state } = makeApp({ file, failQuery: true });
 
-  await request(app).post('/api/items').send(validItem).expect(503);
-
-  assert.deepEqual(state.destroyed, ['lost_found_platform/b']);
+  // With a proof the first query to fail is its lookup, without one the insert.
+  for (const email_proof of [PROOF, undefined]) {
+    const { app, state } = makeApp({ file, failQuery: true });
+    await request(app)
+      .post('/api/items')
+      .send({ ...validItem, email_proof })
+      .expect(503);
+    assert.deepEqual(state.destroyed, ['lost_found_platform/b']);
+  }
 });
 
 test('an accepted report keeps its image', async () => {

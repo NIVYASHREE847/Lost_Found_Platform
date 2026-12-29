@@ -1127,6 +1127,13 @@ select {
   margin-top: var(--space-3);
 }
 
+.code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+
 /* --------------------------------------------------------------- 9. feed */
 
 .feed-toolbar {

@@ -755,6 +755,120 @@
     })
   );
 
+  /* The email address is confirmed with a code before the report is posted: the
+     private link goes there, and a typing mistake would give it to a stranger. */
+  const contactInput = $('contact_info');
+  const codeField = $('email-code');
+  const codeInput = $('email-code-input');
+  const codeHint = $('email-code-hint');
+  const submitLabel = reportSubmit.textContent.trim();
+  let codeSentTo = null;
+  let confirmedEmail = null; // { address, proof }, good for further reports too
+  let skippedEmail = null; // address the reporter chose not to confirm
+
+  const typedAddress = () => contactInput.value.trim().toLowerCase();
+
+  function showCodeField(hint) {
+    codeHint.textContent = hint;
+    codeField.hidden = false;
+    reportSubmit.textContent = 'Confirm code and post';
+  }
+
+  function hideCodeField() {
+    codeSentTo = null;
+    codeInput.value = '';
+    clearInvalid(codeInput);
+    codeField.hidden = true;
+    reportSubmit.textContent = submitLabel;
+  }
+
+  contactInput.addEventListener('input', () => {
+    if (!codeField.hidden && typedAddress() !== codeSentTo) hideCodeField();
+  });
+
+  $('resend-code').addEventListener('click', () => {
+    if (reportSubmit.disabled) return;
+    hideCodeField();
+    reportForm.requestSubmit();
+  });
+
+  $('skip-code').addEventListener('click', () => {
+    if (reportSubmit.disabled) return;
+    skippedEmail = typedAddress();
+    hideCodeField();
+    reportForm.requestSubmit();
+  });
+
+  const postJson = (url, body) =>
+    request(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+
+  /** @returns {Promise<boolean>} false if no email can be sent at the moment */
+  async function sendCode(address) {
+    setStatus(reportStatus, 'Sending a code to your email address…', 'pending');
+    let error = 'We could not send a code. Send a new one, or post without email.';
+    try {
+      const response = await postJson('/api/email-codes', { email: address });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && data.sent === false) return false;
+      if (response.ok && data.sent) error = null;
+      else if (data.error) error = data.error;
+    } catch (err) {
+      console.error('Code not sent:', err);
+    }
+
+    codeSentTo = address;
+    showCodeField(
+      error
+        ? 'An earlier code still works for 10 minutes after it was sent.'
+        : `We sent a 6-digit code to ${address}. It works for 10 minutes. If you cannot find it, check your spam folder.`
+    );
+    setStatus(
+      reportStatus,
+      error || 'Not posted yet. Enter the code we emailed you, then press the button again.',
+      error ? 'error' : 'pending'
+    );
+    codeInput.focus();
+    return true;
+  }
+
+  /**
+   * @returns {Promise<string|null>} the proof to post with, '' to post without
+   *   email, or null if the reporter has to do something first
+   */
+  async function confirmEmail(address) {
+    if (!EMAIL_RE.test(address) || skippedEmail === address) return '';
+    if (confirmedEmail && confirmedEmail.address === address) return confirmedEmail.proof;
+    if (codeSentTo !== address) return (await sendCode(address)) ? null : '';
+
+    const fail = (message) => {
+      markInvalid(codeInput, message);
+      setStatus(reportStatus, 'Not posted yet. ' + message, 'error');
+      codeInput.focus();
+      return null;
+    };
+    const code = codeInput.value.replace(/\s/g, '');
+    if (!/^\d{6}$/.test(code)) return fail('Please enter the 6 digits from our email.');
+
+    setStatus(reportStatus, 'Checking the code…', 'pending');
+    try {
+      const response = await postJson('/api/email-codes/confirm', { email: address, code });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.email_proof) {
+        return fail(data.error || 'We could not check the code. Please try again.');
+      }
+      confirmedEmail = { address, proof: data.email_proof };
+    } catch (err) {
+      console.error('Code not checked:', err);
+      return fail('We could not check the code. Please try again.');
+    }
+    hideCodeField();
+    return confirmedEmail.proof;
+  }
+
   /** The link is the only way back to a report, so it is never just a toast. */
   function showManageLink(url) {
     const link = document.createElement('a');
@@ -815,9 +929,15 @@
         setStatus(reportStatus, 'Please choose another photo.', 'error');
         return;
       }
+      const address = typedAddress();
+      const proof = await confirmEmail(address);
+      if (proof === null) return;
+
+      setStatus(reportStatus, 'Posting…', 'pending');
       reportKey = reportKey || newRequestKey();
       const body = new FormData(reportForm);
       body.set('request_key', reportKey);
+      if (proof) body.set('email_proof', proof);
       const response = await request('/api/items', { method: 'POST', body });
       const data = await response.json().catch(() => ({}));
 
@@ -826,23 +946,29 @@
       if (response.ok && !data.manage_url) throw new Error('Incomplete reply');
 
       if (!response.ok) {
+        // The proof has run out. The next press sends a new code.
+        if (data.code === 'email_not_confirmed') confirmedEmail = null;
         setStatus(reportStatus, data.error || 'We could not post that. Please try again.', 'error');
         return;
       }
 
       reportKey = null;
+      skippedEmail = null;
+      hideCodeField();
       reportForm.reset();
       fileDrop.classList.remove('has-file');
       fileName.textContent = 'Tap to take or choose a photo';
       clearPin();
 
-      setStatus(
-        reportStatus,
-        data.confirmation_email_sent
-          ? 'Posted. We also emailed you your private link. If you cannot find it, check your spam folder.'
-          : 'Posted.',
-        'success'
-      );
+      let posted = 'Posted.';
+      if (data.confirmation_email_sent) {
+        posted +=
+          ' We also emailed you your private link. If you cannot find it, check your spam folder.';
+      } else if (EMAIL_RE.test(address) && !proof) {
+        posted +=
+          ' Your email address is not confirmed, so we will not email you. Messages appear only on your private page.';
+      }
+      setStatus(reportStatus, posted, 'success');
       if (data.manage_url) showManageLink(data.manage_url);
       toast('Your item is now live.', 'success');
       fetchItems();

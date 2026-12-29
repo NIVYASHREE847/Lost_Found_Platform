@@ -21,6 +21,11 @@ process.env.CLOUDINARY_API_KEY = process.env.CLOUDINARY_API_KEY || 'test-key';
 process.env.CLOUDINARY_API_SECRET = process.env.CLOUDINARY_API_SECRET || 'test-secret';
 
 const Module = require('module');
+const crypto = require('crypto');
+
+/** Proves finder@example.com, the address the tests report with. */
+const PROOF = 'f'.repeat(64);
+const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
 // server.js loads .env. A developer's real credentials have no place in a test
 // run, and would undo any variable a test deliberately unsets.
@@ -77,7 +82,8 @@ const duplicate = () =>
 
 /** Run one statement against `state`. */
 function execute(state, text, params) {
-  const { items, claims, outbox } = state;
+  const { items, claims, outbox, codes } = state;
+  const age = (row) => Date.now() - row.created_at;
   const isDue = (r) =>
     !r.sent_at &&
     r.attempts < 8 &&
@@ -209,6 +215,42 @@ function execute(state, text, params) {
     }
     return { affectedRows: row ? 1 : 0 };
   }
+  if (/^DELETE FROM email_codes WHERE NOT/.test(text)) {
+    state.codes = codes.filter((c) => age(c) < 86400000);
+    return { affectedRows: codes.length - state.codes.length };
+  }
+  if (/^DELETE FROM email_codes WHERE id = \?/.test(text)) {
+    state.codes = codes.filter((c) => c.id !== params[0]);
+    return { affectedRows: codes.length - state.codes.length };
+  }
+  if (/^INSERT INTO email_codes/.test(text)) {
+    const [email, code_hash] = params;
+    const id = Math.max(0, ...codes.map((c) => c.id)) + 1;
+    codes.push({ id, email, code_hash, proof_hash: null, attempts: 0, created_at: Date.now() });
+    return { insertId: id };
+  }
+  if (/^SELECT COUNT\(\*\) AS today/.test(text)) {
+    const recent = codes.filter((c) => c.email === params[0] && age(c) < 3600000);
+    return [{ today: codes.length, recent: String(recent.length) }];
+  }
+  if (/^UPDATE email_codes SET attempts/.test(text)) {
+    const mine = codes.filter((c) => c.email === params[0] && age(c) < 600000);
+    mine.forEach((c) => (c.attempts += 1));
+    return { affectedRows: mine.length };
+  }
+  if (/^UPDATE email_codes SET proof_hash/.test(text)) {
+    const [proof_hash, email, code_hash] = params;
+    const mine = codes.filter(
+      (c) => c.email === email && c.code_hash === code_hash && c.attempts <= 5 && age(c) < 600000
+    );
+    mine.forEach((c) => (c.proof_hash = proof_hash));
+    return { affectedRows: mine.length };
+  }
+  if (/^SELECT id FROM email_codes/.test(text)) {
+    return codes.filter(
+      (c) => c.email === params[0] && c.proof_hash === params[1] && age(c) < 86400000
+    );
+  }
   throw new Error('Unhandled SQL in test fake: ' + text.slice(0, 80));
 }
 
@@ -297,6 +339,7 @@ function makeApp({
       status: 'OPEN',
       resolve_token: 'a'.repeat(64),
       contact_info: 'finder@example.com',
+      contact_confirmed: 1,
       latitude: null,
       longitude: null,
       created_at: new Date().toISOString(),
@@ -304,6 +347,16 @@ function makeApp({
     })),
     claims: [],
     outbox: [],
+    codes: [
+      {
+        id: 1,
+        email: 'finder@example.com',
+        code_hash: null,
+        proof_hash: sha256(PROOF),
+        attempts: 0,
+        created_at: Date.now() - 2 * 3600000
+      }
+    ],
     sent: [],
     destroyed: [],
     log: [],
@@ -362,4 +415,4 @@ function makeApp({
   return { app, state, db };
 }
 
-module.exports = { makeApp };
+module.exports = { makeApp, PROOF };

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const request = require('supertest');
-const { makeApp } = require('./helpers');
+const { makeApp, PROOF } = require('./helpers');
 const { createDb, DbUnavailableError } = require('../lib/db');
 
 const item = {
@@ -12,6 +12,7 @@ const item = {
   date_found_lost: '2026-09-01',
   time_found_lost: '14:30:00',
   contact_info: 'finder@example.com',
+  email_proof: PROOF,
   unique_identifiers: 'Bent spoke'
 };
 const claim = {
@@ -150,7 +151,7 @@ test('a request key does not reveal a report to someone who only has the key', a
     .expect(201);
   const res = await request(app)
     .post('/api/items')
-    .send({ ...item, contact_info: 'other@example.com', request_key })
+    .send({ ...item, contact_info: 'other@example.com', email_proof: undefined, request_key })
     .expect(409);
   assert.equal(res.body.manage_url, undefined);
   assert.equal(state.items.length, 1);
@@ -671,4 +672,110 @@ test('a missing IP_SALT does not stop the site in production', async () => {
     process.env.NODE_ENV = NODE_ENV;
     if (IP_SALT !== undefined) process.env.IP_SALT = IP_SALT;
   }
+});
+
+/* ------------------------------------------- confirming an email address */
+
+const fresh = { ...item, contact_info: 'New.Person@example.com', email_proof: undefined };
+const askCode = (app) => request(app).post('/api/email-codes').send({ email: fresh.contact_info });
+const tryCode = (app, code) =>
+  request(app).post('/api/email-codes/confirm').send({ email: fresh.contact_info, code });
+const codeIn = (mail) => /^\d{6}/.exec(mail.subject)[0];
+const wrong = (code) => (code === '000000' ? '000001' : '000000');
+
+test('a confirmed address gets the private link, and claims later', async () => {
+  const { app, state } = makeApp();
+  assert.deepEqual((await askCode(app).expect(200)).body, { sent: true });
+  assert.equal(state.sent[0].to, fresh.contact_info);
+  assert.doesNotMatch(state.sent[0].html, /https?:|<a /);
+
+  const code = codeIn(state.sent[0]);
+  await tryCode(app, wrong(code)).expect(400);
+  const { email_proof } = (await tryCode(app, code).expect(200)).body;
+  for (let id = 1; id <= 2; id += 1) {
+    const res = await request(app)
+      .post('/api/items')
+      .send({ ...fresh, email_proof });
+    assert.equal(res.status, 201);
+    assert.equal(res.body.confirmation_email_sent, true, 'one code should do for several reports');
+  }
+  await request(app).post('/api/items/1/claim').send(claim).expect(201);
+  assert.equal(state.sent.filter((mail) => mail.to === fresh.contact_info).length, 4);
+  assert.ok(!JSON.stringify(state.codes).includes(email_proof), 'the proof is stored readable');
+});
+
+test('an address nobody confirmed is never emailed, and the report still works', async () => {
+  const { app, state } = makeApp();
+  const { body } = await request(app).post('/api/items').send(fresh).expect(201);
+  assert.equal(body.confirmation_email_sent, false);
+  assert.match(body.manage_url, /token=/);
+
+  const res = await request(app).post('/api/items/1/claim').send(claim).expect(201);
+  assert.equal(res.body.delivered, false);
+  assert.deepEqual(
+    state.sent.map((mail) => mail.to),
+    [claim.claimant_contact]
+  );
+  assert.equal(state.outbox.length, 1, 'something is still queued for the reporter');
+  const page = await request(app).get(
+    new URL(body.manage_url).pathname + new URL(body.manage_url).search
+  );
+  assert.match(page.text, /initials scratched/);
+});
+
+test('a proof is good for its own address only, and for one day', async () => {
+  const { app, state } = makeApp({ file: photo('a') });
+  const other = { ...item, contact_info: 'stranger@example.com' };
+  const res = await request(app).post('/api/items').send(other).expect(400);
+  assert.equal(res.body.code, 'email_not_confirmed');
+  assert.equal(state.items.length, 0);
+  assert.equal(state.destroyed.length, 1, 'the photo was left behind');
+
+  state.codes[0].created_at -= 86400000;
+  await request(app).post('/api/items').send(item).expect(400);
+});
+
+test('a code stops working after five guesses, and after ten minutes', async () => {
+  const { app, state } = makeApp();
+  await askCode(app).expect(200);
+  const code = codeIn(state.sent[0]);
+  await Promise.all(Array.from({ length: 5 }, () => tryCode(app, wrong(code)).expect(400)));
+  await tryCode(app, code).expect(400);
+
+  await askCode(app).expect(200);
+  const second = codeIn(state.sent[1]);
+  state.codes.at(-1).created_at -= 11 * 60000;
+  await tryCode(app, second).expect(400);
+
+  await askCode(app).expect(200);
+  await tryCode(app, codeIn(state.sent[2])).expect(200);
+});
+
+test('one address gets three codes an hour, however many are asked for at once', async () => {
+  const { app, state } = makeApp();
+  for (let i = 0; i < 3; i += 1) await askCode(app).expect(200);
+  await Promise.all([askCode(app).expect(429), askCode(app).expect(429)]);
+  assert.equal(state.sent.length, 3);
+  assert.equal(state.codes.filter((c) => c.email === 'new.person@example.com').length, 3);
+});
+
+test('without working email the page is told so, and no attempt is used up', async () => {
+  for (const mail of ['fail', 'off']) {
+    const { app, state } = makeApp({ mail });
+    for (let i = 0; i < 5; i += 1) {
+      assert.deepEqual((await askCode(app).expect(200)).body, { sent: false });
+    }
+    assert.equal(state.codes.length, 1, 'a code nobody received was kept');
+  }
+});
+
+test('codes are refused for anything that is not one address', async () => {
+  const { app, state } = makeApp();
+  for (const email of [undefined, 12, '', 'x', '+91 98765 43210', 'a@b.com,c@d.com', ['a@b.com']]) {
+    await request(app).post('/api/email-codes').send({ email }).expect(400);
+  }
+  for (const code of [undefined, 123, '12345', { a: 1 }, '1234567']) {
+    await tryCode(app, code).expect(400);
+  }
+  assert.equal(state.sent.length, 0);
 });

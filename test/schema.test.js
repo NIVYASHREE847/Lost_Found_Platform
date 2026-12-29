@@ -9,14 +9,15 @@ test('the project schema parses into exactly its CREATE TABLE statements', () =>
   // cluster, so `npm run db:init` failed and no table was ever created.
   const statements = schemaStatements();
 
-  assert.equal(statements.length, 4);
+  assert.equal(statements.length, 5);
   for (const statement of statements) {
     assert.match(statement, /^CREATE TABLE IF NOT EXISTS /);
   }
   assert.match(statements[0], /\bitems\b/);
   assert.match(statements[1], /\bclaims\b/);
   assert.match(statements[2], /\bemail_outbox\b/);
-  assert.match(statements[3], /\bschema_migrations\b/);
+  assert.match(statements[3], /\bemail_codes\b/);
+  assert.match(statements[4], /\bschema_migrations\b/);
 });
 
 test('every parsed statement is balanced and keeps its tail', () => {

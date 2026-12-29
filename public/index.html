@@ -17,7 +17,7 @@
     <link rel="manifest" href="manifest.json?v=7" />
 
     <link rel="preload" href="fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="style.css?v=5" />
+    <link rel="stylesheet" href="style.css?v=6" />
 
     <script>
       // Applied before first paint so the correct theme is painted once,
@@ -450,9 +450,35 @@
                   <span
                     >Never shown on the site and never sent to anyone else's browser. When someone
                     claims your item, their message appears on your private page. If you give an
-                    email address we send it there too. You decide whether to reply.</span
+                    email address, we send you a code to confirm it, and then the messages too. You
+                    decide whether to reply.</span
                   >
                 </p>
+              </div>
+
+              <!-- Shown by script.js after a code was emailed. The input has no name, so it is
+                   not part of the report. -->
+              <div class="field" id="email-code" hidden>
+                <label for="email-code-input">Code from our email</label>
+                <input
+                  type="text"
+                  id="email-code-input"
+                  inputmode="numeric"
+                  autocomplete="one-time-code"
+                  maxlength="7"
+                  placeholder="123456"
+                  aria-describedby="email-code-hint"
+                />
+                <span class="error-message">Please enter the 6 digits from our email.</span>
+                <p class="hint" id="email-code-hint"></p>
+                <div class="code-actions">
+                  <button type="button" class="btn btn--ghost btn--sm" id="resend-code">
+                    Send a new code
+                  </button>
+                  <button type="button" class="btn btn--ghost btn--sm" id="skip-code">
+                    Post without email
+                  </button>
+                </div>
               </div>
             </fieldset>
 
@@ -595,6 +621,6 @@
          Leaflet build in public/vendor, which is same-origin and so cannot be
          taken out by a CDN outage. -->
     <script defer src="map.js?v=2"></script>
-    <script defer src="script.js?v=10"></script>
+    <script defer src="script.js?v=11"></script>
   </body>
 </html>

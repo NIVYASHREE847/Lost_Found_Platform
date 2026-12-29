@@ -46,6 +46,8 @@ emailed to them, so the messages wait on the page.
 | `GET`  | `/api/health`                   | 200 when the database answers and is migrated, otherwise 503                               |
 | `GET`  | `/api/config`                   | Which map provider the page should use, and the browser key if there is one                |
 | `GET`  | `/api/items`                    | Open items. Excludes `contact_info` and `resolve_token`                                    |
+| `POST` | `/api/email-codes`              | Email a 6-digit code to `email`. `sent: false` means email is not working. JSON            |
+| `POST` | `/api/email-codes/confirm`      | Exchange `email` and `code` for an `email_proof`, valid for a day. JSON                    |
 | `POST` | `/api/items`                    | Report an item. `multipart/form-data` with an `image` field                                |
 | `POST` | `/api/items/:id/claim`          | Send a message to the reporter. JSON                                                       |
 | `GET`  | `/api/items/:id/resolve?token=` | The reporter's private page: messages received, and a button to close                      |
@@ -56,7 +58,13 @@ Both submissions accept an optional `request_key`, a version 4 UUID. Sending the
 same key and content again returns the first result instead of storing a second
 copy, so a client that lost the reply can simply repeat the request.
 
-Rate limits: 5 reports and 10 claims per 15 minutes per IP, 120 reads per minute.
+A report with an email address needs the matching `email_proof` to receive email.
+Without one it is posted all the same, and nothing is ever sent to that address.
+The confirmation contains the private link, so a mistyped address would otherwise
+give a stranger control of the report.
+
+Rate limits: 5 reports, 10 claims and 6 codes per 15 minutes per IP, 120 reads per
+minute. One address gets at most 3 codes an hour.
 
 ---
 
@@ -256,10 +264,6 @@ casual scripted abuse but is not a hard global cap. For a real one, back
 
 ## Known gaps
 
-- **Unverified email addresses.** The confirmation goes to whatever address the
-  reporter typed. If that is someone else's, they receive the private link and
-  can read the claims and close the report. A code sent to the address before
-  it is used would prevent that.
 - **Unverified claimants.** Anyone can send a claim message. The relay hides
   contact details and rate-limits submissions, but does not prove ownership.
   Emails tell reporters to ask for proof before handing anything over.

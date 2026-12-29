@@ -49,24 +49,30 @@ let store;
 let rawPool;
 
 const count = async (table) => (await db.query(`SELECT COUNT(*) AS n FROM ${table}`))[0][0].n;
-const post = (key = crypto.randomUUID(), overrides = {}) =>
+const post = (key = crypto.randomUUID(), overrides = {}, contactConfirmed = true) =>
   store.createItem(db, {
     value: report(overrides),
     imageUrl: null,
     requestKey: key,
+    contactConfirmed,
     resolveToken: token()
   });
 const claimOn = (itemId, key = crypto.randomUUID()) =>
   store.createClaim(db, { itemId, value: message, requestKey: key, submitterHash: null });
 
 step('an old database is upgraded in place, keeping its rows', async () => {
-  // The two tables as they were before request keys and the outbox existed.
+  // The two tables as they were before the first migration.
   const { schemaStatements } = require('../../lib/schema');
   const old = schemaStatements()
     .slice(0, 2)
-    .map((sql) => sql.replace(/^\s*(UNIQUE INDEX uq_\w+ \(request_key\)|request_key .*),\n/gm, ''));
+    .map((sql) =>
+      sql.replace(
+        /^\s*(UNIQUE INDEX uq_\w+ \(request_key\)|request_key .*|contact_confirmed .*),\n/gm,
+        ''
+      )
+    );
   for (const sql of old) {
-    assert.doesNotMatch(sql, /request_key/);
+    assert.doesNotMatch(sql, /request_key|contact_confirmed/);
     await conn.query(sql);
   }
   await conn.query(
@@ -75,8 +81,8 @@ step('an old database is upgraded in place, keeping its rows', async () => {
     [token()]
   );
   assert.deepEqual(await migrate(conn), migrationNames());
-  const [rows] = await conn.query('SELECT item_name, request_key FROM items');
-  assert.deepEqual(rows, [{ item_name: 'Old row', request_key: null }]);
+  const [rows] = await conn.query('SELECT item_name, request_key, contact_confirmed FROM items');
+  assert.deepEqual(rows, [{ item_name: 'Old row', request_key: null, contact_confirmed: 1 }]);
 });
 
 step('running the migrations again changes nothing', async () => {
@@ -190,6 +196,57 @@ step('two senders draining together send each email once', async () => {
   assert.equal(new Set(sent).size, 3);
   assert.equal(sent.length, 3);
   assert.equal((await outbox.drain()).sent, 0);
+});
+
+step('nothing is queued for an address that was not confirmed', async () => {
+  const { id } = await post(undefined, {}, false);
+  await claimOn(id);
+  const [rows] = await db.query('SELECT kind FROM email_outbox WHERE item_id = ?', [id]);
+  assert.deepEqual(rows, [{ kind: 'CLAIM_RECEIPT' }]);
+});
+
+step('codes: guesses, limits and expiry', async () => {
+  const { createEmailCodes } = require('../../lib/email-codes');
+  const sent = [];
+  let working = true;
+  const send = async ({ subject }) => {
+    if (working) sent.push(subject.slice(0, 6));
+    return { sent: working };
+  };
+  const codes = createEmailCodes({ db, mailer: { ...mailer, configured: true, send } });
+  const email = 'Someone@example.com';
+  const wrong = () => (sent.at(-1) === '000000' ? '000001' : '000000');
+
+  // Six together: however they interleave, no more than three may go out.
+  const outcomes = await Promise.all(Array.from({ length: 6 }, () => codes.send(email)));
+  assert.equal(outcomes.filter((o) => o === 'sent').length, sent.length);
+  assert.ok(sent.length <= 3, `${sent.length} codes were sent`);
+  await db.query('DELETE FROM email_codes');
+
+  assert.equal(await codes.send(email), 'sent');
+  assert.equal(await codes.confirm(email, wrong()), null);
+  assert.equal(await codes.confirm('other@example.com', sent.at(-1)), null);
+  const proof = await codes.confirm('someone@EXAMPLE.com', sent.at(-1));
+  assert.equal(await codes.isConfirmed(email, proof), true);
+  assert.equal(await codes.isConfirmed('other@example.com', proof), false);
+  assert.equal(await codes.isConfirmed(email, token()), false);
+
+  assert.equal(await codes.send(email), 'sent');
+  await Promise.all(Array.from({ length: 5 }, () => codes.confirm(email, wrong())));
+  assert.equal(await codes.confirm(email, sent.at(-1)), null, 'a sixth guess was accepted');
+
+  await db.query('UPDATE email_codes SET created_at = CURRENT_TIMESTAMP - INTERVAL 11 MINUTE');
+  assert.equal(await codes.send(email), 'sent');
+  await db.query('UPDATE email_codes SET created_at = CURRENT_TIMESTAMP - INTERVAL 11 MINUTE');
+  assert.equal(await codes.confirm(email, sent.at(-1)), null, 'an old code was accepted');
+  assert.equal(await codes.isConfirmed(email, proof), true);
+  assert.equal(await codes.send(email), 'limited');
+
+  await db.query('UPDATE email_codes SET created_at = CURRENT_TIMESTAMP - INTERVAL 25 HOUR');
+  assert.equal(await codes.isConfirmed(email, proof), false);
+  working = false;
+  assert.equal(await codes.send(email), 'unavailable');
+  assert.equal(await count('email_codes'), 0);
 });
 
 step('a connection killed by the server is replaced', async () => {

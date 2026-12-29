@@ -15,6 +15,9 @@ CREATE TABLE IF NOT EXISTS items (
     time_found_lost    TIME          NOT NULL,
     -- Private. Never selected into any public API response.
     contact_info       VARCHAR(180)  NOT NULL,
+    -- 1 once the reporter has entered a code sent to that email address. Until
+    -- then nothing is emailed to it. Always 0 for a phone number.
+    contact_confirmed  TINYINT(1)    NOT NULL DEFAULT 0,
     unique_identifiers TEXT,
     image_url          VARCHAR(512),
     status             ENUM('OPEN', 'CLAIMED') NOT NULL DEFAULT 'OPEN',
@@ -78,6 +81,19 @@ CREATE TABLE IF NOT EXISTS email_outbox (
     INDEX idx_outbox_claim (claim_id),
     CONSTRAINT fk_outbox_item FOREIGN KEY (item_id) REFERENCES items (id) ON DELETE CASCADE,
     CONSTRAINT fk_outbox_claim FOREIGN KEY (claim_id) REFERENCES claims (id) ON DELETE CASCADE
+);
+
+-- Codes that confirm an email address, kept for one day. See lib/email-codes.js.
+CREATE TABLE IF NOT EXISTS email_codes (
+    id         INT AUTO_INCREMENT PRIMARY KEY,
+    email      VARCHAR(180) NOT NULL,
+    code_hash  CHAR(64)     NOT NULL,
+    -- Of the proof handed out for the code, which reports are submitted with.
+    proof_hash CHAR(64)     NULL,
+    attempts   INT          NOT NULL DEFAULT 0,
+    created_at TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_codes_email (email, created_at),
+    INDEX idx_codes_created (created_at)
 );
 
 -- Which files in db/migrations/ this database has had applied.

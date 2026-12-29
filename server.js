@@ -11,10 +11,18 @@ const cloudinary = require('cloudinary').v2;
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
 
 const { db, close: closeDb, DbUnavailableError, NO_SUCH_TABLE } = require('./lib/db');
-const { validateItem, validateClaim, validId, validRequestKey } = require('./lib/validate');
+const {
+  validateItem,
+  validateClaim,
+  validateEmail,
+  validId,
+  validRequestKey,
+  clean
+} = require('./lib/validate');
 const store = require('./lib/store');
 const mailer = require('./lib/mailer');
 const { createOutbox } = require('./lib/outbox');
+const { createEmailCodes } = require('./lib/email-codes');
 const { LATEST_MIGRATION } = require('./lib/migrate');
 
 const app = express();
@@ -109,6 +117,16 @@ const claimLimiter = limiter(
   15 * 60000,
   10,
   'Too many claims from this address. Try again in 15 minutes.'
+);
+const codeLimiter = limiter(
+  15 * 60000,
+  6,
+  'Too many codes requested. Try again in 15 minutes, or post without email.'
+);
+const confirmLimiter = limiter(
+  15 * 60000,
+  20,
+  'Too many attempts. Try again in 15 minutes, or post without email.'
 );
 // Health runs a database round trip per hit against a pool only DB_POOL_SIZE
 // connections wide, so it is capped too - loosely, since real monitors poll
@@ -300,6 +318,7 @@ const outbox = createOutbox({
   enabled: mailReady,
   resolveUrl: (id, token) => reportUrl(emailBaseUrl, id, token)
 });
+const emailCodes = createEmailCodes({ db, mailer });
 
 /**
  * The key identifying one form submission, or undefined if it is malformed.
@@ -398,6 +417,48 @@ app.get(
   })
 );
 
+/**
+ * Email a code to the address someone wants to report with. `sent: false` means
+ * email is not working at the moment; the page then posts without it.
+ */
+app.post(
+  '/api/email-codes',
+  codeLimiter,
+  wrap(async (req, res) => {
+    const email = validateEmail((req.body || {}).email);
+    if (!email) return res.status(400).json({ error: 'email must be a valid email address' });
+
+    const outcome = await emailCodes.send(email);
+    if (outcome === 'limited') {
+      return res.status(429).json({
+        error:
+          'We already sent several codes to this address. Use the newest one, try again in an hour, or post without email.'
+      });
+    }
+    res.json({ sent: outcome === 'sent' });
+  })
+);
+
+/** Exchange the code for the `email_proof` that a report is submitted with. */
+app.post(
+  '/api/email-codes/confirm',
+  confirmLimiter,
+  wrap(async (req, res) => {
+    const { email: typed, code: typedCode } = req.body || {};
+    const email = validateEmail(typed);
+    const code = clean(typedCode, 20).replace(/ /g, '');
+    if (!email) return res.status(400).json({ error: 'email must be a valid email address' });
+
+    const proof = /^\d{6}$/.test(code) ? await emailCodes.confirm(email, code) : null;
+    if (!proof) {
+      return res.status(400).json({
+        error: 'That code is wrong or no longer works. Check it, or ask for a new one.'
+      });
+    }
+    res.set('Cache-Control', 'no-store').json({ email_proof: proof });
+  })
+);
+
 app.post(
   '/api/items',
   writeLimiter,
@@ -416,9 +477,28 @@ app.post(
     }
 
     const imageUrl = req.file ? req.file.path : null;
+    const proof = value.contact_kind === 'email' && clean(req.body.email_proof, 64);
+    // No proof is fine: the report is posted and its address gets no email.
+    // A wrong one is not, as the reporter believes they will be emailed.
+    if (proof) {
+      let confirmed;
+      try {
+        confirmed = await emailCodes.isConfirmed(value.contact_info, proof);
+      } finally {
+        if (!confirmed) await discardUpload(req.file);
+      }
+      if (!confirmed) {
+        return res.status(400).json({
+          error: 'Please confirm your email address again.',
+          code: 'email_not_confirmed'
+        });
+      }
+    }
+
     let item;
     try {
       item = await store.createItem(db, {
+        contactConfirmed: Boolean(proof),
         value,
         imageUrl,
         requestKey: key,
