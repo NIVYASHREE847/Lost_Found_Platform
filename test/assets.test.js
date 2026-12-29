@@ -42,6 +42,25 @@ test('every precached shell asset exists on disk', () => {
   }
 });
 
+test('the service worker precaches the exact stylesheet and manifest the page requests', () => {
+  const urls = [...read('index.html').matchAll(/href="([^":]+\?v=\d+)"/g)].map((m) => '/' + m[1]);
+  assert.equal(urls.length, 2);
+  for (const url of urls) assert.ok(read('sw.js').includes(`'${url}'`), url + ' is not precached');
+});
+
+test('the page and the server agree on the size of a feed page', () => {
+  const [, size] = /const FEED_PAGE = (\d+)/.exec(read('script.js'));
+  assert.equal(Number(size), require('../lib/store').FEED_PAGE);
+});
+
+test('without its script the report form does not put contact details in the address', () => {
+  assert.match(read('index.html'), /id="report-form"[^>]*method="post"/);
+});
+
+test('map tiles are requested with a referrer, as OpenStreetMap requires', () => {
+  assert.match(read('map.js'), /tileLayer\(OSM_TILES, \{[^}]*referrerPolicy: 'origin'/);
+});
+
 test('both font subsets are precached', () => {
   const sw = read('sw.js');
   assert.match(sw, /outfit-latin\.woff2/);

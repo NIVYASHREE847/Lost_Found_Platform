@@ -302,6 +302,11 @@ textarea {
   color: var(--ink);
 }
 
+/* Any class that sets display, .btn for one, would undo the attribute. */
+[hidden] {
+  display: none !important;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -1050,6 +1055,12 @@ select {
 .file-drop:hover {
   border-color: var(--accent);
   background: var(--accent-wash);
+}
+
+/* The input itself is transparent, so its focus ring has to be drawn here. */
+.file-drop:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
 }
 
 .file-drop input[type='file'] {

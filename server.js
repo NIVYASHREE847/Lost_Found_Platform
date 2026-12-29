@@ -242,9 +242,6 @@ const handleUpload = (req, res, next) => {
  */
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-const PUBLIC_COLUMNS = `id, type, item_name, location, date_found_lost, time_found_lost,
-  unique_identifiers, image_url, status, latitude, longitude, created_at`;
-
 // A known salt makes these hashes reversible: the whole IPv4 space is 2^32
 // values, which is minutes of brute force against a constant anyone can read
 // in this file, and the 32-hex truncation does not hide an input space that
@@ -386,16 +383,18 @@ app.get(
 
 /**
  * Public feed. Deliberately omits contact_info and resolve_token, and hides
- * items that have already been reunited with their owner.
+ * items that have already been reunited with their owner. Answers one page;
+ * `?before=<id of the last item>` continues it.
  */
 app.get(
   '/api/items',
   readLimiter,
   wrap(async (req, res) => {
-    const [rows] = await db.query(
-      `SELECT ${PUBLIC_COLUMNS} FROM items WHERE status = 'OPEN' ORDER BY created_at DESC LIMIT 200`
-    );
-    res.json(rows);
+    const { before } = req.query;
+    if (before !== undefined && !validId(before)) {
+      return res.status(400).json({ error: 'before must be the id of an item' });
+    }
+    res.json(await store.listOpenItems(db, before));
   })
 );
 
@@ -509,7 +508,11 @@ const claimList = (claims) => {
       new Date(claim.created_at).toISOString().slice(0, 10)
     )}</small></li>`
   );
-  return `<h2>Messages</h2><ul>${entries.join('')}</ul>
+  const cut =
+    claims.length < store.MAX_CLAIMS_SHOWN
+      ? ''
+      : `<p><small>Only the newest ${store.MAX_CLAIMS_SHOWN} messages are shown.</small></p>`;
+  return `<h2>Messages</h2><ul>${entries.join('')}</ul>${cut}
 <p><small>We do not verify claimants. Ask for proof of ownership before handing anything over,
 and meet in a public place.</small></p>`;
 };

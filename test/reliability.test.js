@@ -302,7 +302,7 @@ test('the last attempt still happens if the reply to its lease is lost', async (
   state.mail = 'ok';
   state.outbox.forEach((r) => Object.assign(r, { attempts: 7, next_attempt_at: 0 }));
   state.faults.push({
-    match: /^UPDATE email_outbox SET lease_token/,
+    match: /^UPDATE email_outbox SET attempts/,
     code: 'ECONNRESET',
     after: true,
     times: 1
@@ -338,7 +338,7 @@ test('a forged Host header never reaches an emailed link', async () => {
 
   assert.equal(state.sent.length, 3);
   for (const mail of state.sent) assert.doesNotMatch(mail.html, /evil\.example/);
-  assert.match(state.sent[0].html + state.sent[1].html, /http:\/\/localhost:\d+\/api\/items\/1/);
+  assert.match(state.sent[2].html, /http:\/\/localhost:\d+\/api\/items\/2/);
 });
 
 test('production holds email until it knows its own address', async () => {
@@ -360,12 +360,8 @@ test('production holds email until it knows its own address', async () => {
     assert.deepEqual(health.mail_missing, ['PUBLIC_BASE_URL']);
 
     process.env.PUBLIC_BASE_URL = 'https://lost.example/';
-    const ready = makeApp({ items: [item] });
-    await request(ready.app)
-      .post('/api/items/1/claim')
-      .set('Host', 'evil.example')
-      .send(claim)
-      .expect(201);
+    const ready = makeApp();
+    await request(ready.app).post('/api/items').set('Host', 'evil.example').send(item).expect(201);
     const mail = ready.state.sent.find((m) => m.to === 'finder@example.com');
     assert.match(mail.html, /https:\/\/lost\.example\/api\/items\/1\/resolve/);
   } finally {
@@ -501,7 +497,8 @@ test('an item name reaches the subject as typed and cannot add a header', async 
   const url = 'https://lost.example/';
 
   for (const render of [
-    (it) => mailer.claimNotification(it, it, url),
+    (it) => mailer.reportConfirmation(it, url),
+    (it) => mailer.claimNotification(it, it),
     (it) => mailer.claimReceipt(it)
   ]) {
     const mail = render(named('keys & <wallet>'));
@@ -528,13 +525,15 @@ test('every email has a plain text version with the link and the text as typed',
     claimant_contact: 'owner@example.com'
   };
 
-  for (const mail of [mailer.reportConfirmation(it, url), mailer.claimNotification(it, it, url)]) {
-    const text = mailer.plainText(mail.html);
-    assert.ok(text.split(/\s/).includes(url), text);
-    assert.ok(text.includes('keys & <wallet>'), text);
-    assert.ok(mail.html.includes(`>${url}</a>`), 'the link must show where it goes');
-  }
-  const claimText = mailer.plainText(mailer.claimNotification(it, it, url).html);
+  const mail = mailer.reportConfirmation(it, url);
+  const text = mailer.plainText(mail.html);
+  assert.ok(text.split(/\s/).includes(url), text);
+  assert.ok(text.includes('keys & <wallet>'), text);
+  assert.ok(mail.html.includes(`>${url}</a>`), 'the link must show where it goes');
+
+  const notice = mailer.claimNotification(it, it);
+  assert.doesNotMatch(notice.html, /https?:|<a /, 'Gmail treats this one as spam with a link');
+  const claimText = mailer.plainText(notice.html);
   assert.ok(claimText.includes('I wrote &lt; on it'), claimText);
   assert.ok(!/<\/?(p|a|div|strong|br)\b/.test(claimText), claimText);
 });
@@ -577,7 +576,14 @@ test('mail settings work as pasted, and a failure keeps its cause', async () => 
     const failed = await mailer.send({ to: 'a@example.com', subject: 's', html: 'x' });
     assert.deepEqual(failed, {
       sent: false,
-      reason: 'EAUTH 535 si***@example.com password:16'
+      reason: 'EAUTH 535 si***@example.com length:16'
+    });
+
+    // The two settings swapped: the password must not end up in the queue.
+    const swapped = load('abcdefghijklmnop', 'site@example.com');
+    assert.deepEqual(await swapped.send({ to: 'a@example.com', subject: 's', html: 'x' }), {
+      sent: false,
+      reason: 'EAUTH 535 user:no-address password:unexpected-format'
     });
 
     // Elsewhere a space can be part of the password.
@@ -593,6 +599,26 @@ test('mail settings work as pasted, and a failure keeps its cause', async () => 
       else process.env[name] = before[i];
     });
   }
+});
+
+test('a lease whose reply is lost counts as one attempt', async () => {
+  const { app, state } = makeApp({ mail: 'fail' });
+  state.faults.push({
+    match: /^UPDATE email_outbox SET attempts/,
+    code: 'ECONNRESET',
+    after: true,
+    times: 1
+  });
+  await request(app).post('/api/items').send(item).expect(201);
+  assert.equal(state.outbox[0].attempts, 1);
+});
+
+test('the feed continues after a given item and refuses a bad position', async () => {
+  const { app } = makeApp({ items: [item, item, item].map((it, i) => ({ ...it, id: i + 1 })) });
+  const rest = await request(app).get('/api/items?before=3').expect(200);
+  assert.deepEqual(rest.body.map((it) => it.id).sort(), [1, 2]);
+  await request(app).get('/api/items?before=1%20OR%201').expect(400);
+  await request(app).get('/api/items?before=1&before=2').expect(400);
 });
 
 test('health names the missing mail settings, never their values', async () => {

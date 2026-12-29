@@ -243,7 +243,8 @@ plan, shorten the schedule in `vercel.json`. Delivery is at least once: if the
 function dies right after the mail server accepts a message, it is sent twice.
 
 **Payload limit.** Vercel caps request bodies at 4.5 MB. Uploads are capped at
-4 MB server-side so oversized photos get a readable error instead of an opaque 413. Modern phone cameras routinely exceed this — see _Known gaps_.
+4 MB server-side so oversized photos get a readable error instead of an opaque 413. The page scales larger
+photos down before upload.
 
 **Duration.** `maxDuration` is 30s. The report path does a Cloudinary upload, a
 database insert and an SMTP handshake in sequence; SMTP is the slow part.
@@ -255,9 +256,10 @@ casual scripted abuse but is not a hard global cap. For a real one, back
 
 ## Known gaps
 
-- **Large photos.** A 6 MB camera photo is rejected. The fix is to downscale in
-  the browser with a canvas before upload, or to upload straight to Cloudinary
-  with a signed preset and bypass the function entirely.
+- **Unverified email addresses.** The confirmation goes to whatever address the
+  reporter typed. If that is someone else's, they receive the private link and
+  can read the claims and close the report. A code sent to the address before
+  it is used would prevent that.
 - **Unverified claimants.** Anyone can send a claim message. The relay hides
   contact details and rate-limits submissions, but does not prove ownership.
   Emails tell reporters to ask for proof before handing anything over.

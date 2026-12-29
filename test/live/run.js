@@ -134,6 +134,19 @@ step('claims and closing', async () => {
   assert.equal((await claimOn(id)).outcome, 'closed');
 });
 
+step('the feed can be read in pages without losing or repeating a report', async () => {
+  // Posted within the same second or so, which is the hard case.
+  for (let i = 0; i < 5; i += 1) await post();
+  const all = (await store.listOpenItems(db)).map((it) => it.id);
+  const paged = [];
+  for (let page = await store.listOpenItems(db, null, 2); page.length;) {
+    paged.push(...page.map((it) => it.id));
+    page = await store.listOpenItems(db, paged[paged.length - 1], 2);
+  }
+  assert.ok(all.length >= 5);
+  assert.deepEqual(paged, all);
+});
+
 step('two senders draining together send each email once', async () => {
   const { createOutbox } = require('../../lib/outbox');
   const sent = [];

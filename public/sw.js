@@ -10,7 +10,7 @@
  *   static assets-> stale-while-revalidate (fast, self-healing)
  *   /api/*       -> never cached; a stale lost-and-found feed is worse than none
  */
-const VERSION = 'v17';
+const VERSION = 'v18';
 const SHELL_CACHE = `inocreal-shell-${VERSION}`;
 const ASSET_CACHE = `inocreal-assets-${VERSION}`;
 
@@ -18,14 +18,14 @@ const ASSET_CACHE = `inocreal-assets-${VERSION}`;
 // the full URL, so a precached '/script.js' is never read by a page that asks
 // for '/script.js?v=7' - the precached copy was downloaded on every install
 // and never once served. test/assets.test.js holds the two files in step.
-const SCRIPT_URLS = ['/map.js?v=1', '/script.js?v=9'];
+const SCRIPT_URLS = ['/map.js?v=2', '/script.js?v=10'];
 
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/PandP.html',
   '/TandC.html',
-  '/style.css',
+  '/style.css?v=5',
   ...SCRIPT_URLS,
   '/logo.png',
   '/favicon.png',
@@ -35,7 +35,7 @@ const SHELL_ASSETS = [
   '/fonts/outfit-latin-ext.woff2',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
-  '/manifest.json',
+  '/manifest.json?v=7',
   '/offline.html'
 ];
 
@@ -106,7 +106,9 @@ async function networkFirst(request) {
 
 async function staleWhileRevalidate(request) {
   const cache = await caches.open(ASSET_CACHE);
-  const cached = await cache.match(request);
+  // The precached copies are in the shell cache. Looking only in this one left
+  // a first visit without scripts or styles as soon as it went offline.
+  const cached = (await cache.match(request)) || (await caches.match(request));
 
   const network = fetch(request)
     .then((response) => {

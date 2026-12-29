@@ -288,7 +288,14 @@
       [center.lat, center.lng],
       options.zoom || DEFAULT_ZOOM
     );
-    L.tileLayer(OSM_TILES, { attribution: OSM_ATTR, maxZoom: 19 }).addTo(map);
+    // OpenStreetMap serves an "Access blocked" picture to pages that do not say
+    // who they are, and our own header is no-referrer. This sends the origin
+    // only, never the path, and only with the tiles.
+    L.tileLayer(OSM_TILES, {
+      attribution: OSM_ATTR,
+      maxZoom: 19,
+      referrerPolicy: 'origin'
+    }).addTo(map);
 
     let markers = [];
     let pin = null;

@@ -17,7 +17,7 @@
     <link rel="manifest" href="manifest.json?v=7" />
 
     <link rel="preload" href="fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="style.css?v=4" />
+    <link rel="stylesheet" href="style.css?v=5" />
 
     <script>
       // Applied before first paint so the correct theme is painted once,
@@ -295,7 +295,16 @@
             <p>Three short questions. It takes about a minute.</p>
           </div>
 
-          <form class="form-card" id="report-form" novalidate>
+          <!-- method and action matter only if the script fails to load: without them the
+               browser would put the contact details into the address bar. -->
+          <form
+            class="form-card"
+            id="report-form"
+            method="post"
+            action="/api/items"
+            enctype="multipart/form-data"
+            novalidate
+          >
             <fieldset class="fieldset">
               <legend class="fieldset__legend"><span class="step">1</span> What is it?</legend>
 
@@ -346,7 +355,6 @@
                     id="image"
                     name="image"
                     accept="image/jpeg,image/png,image/webp"
-                    capture="environment"
                     required
                     aria-describedby="image-hint"
                   />
@@ -361,9 +369,7 @@
                     height="150"
                   />
                   <span class="file-drop__label" id="file-name">Tap to take or choose a photo</span>
-                  <span class="file-drop__meta" id="image-hint"
-                    >JPEG, PNG or WebP · up to 4&nbsp;MB</span
-                  >
+                  <span class="file-drop__meta" id="image-hint">JPEG, PNG or WebP</span>
                 </div>
                 <span class="error-message"
                   >A photo is required — it is how people recognise the item.</span
@@ -395,6 +401,9 @@
                       <use href="#i-locate" />
                     </svg>
                     Use my location
+                  </button>
+                  <button type="button" class="btn btn--ghost btn--sm" id="remove-pin" hidden>
+                    Remove pin
                   </button>
                 </div>
                 <span class="error-message">Please say roughly where it was.</span>
@@ -527,7 +536,7 @@
               <span id="start-claim-label">This is mine</span>
             </button>
 
-            <form id="claim-form" novalidate hidden>
+            <form id="claim-form" method="post" novalidate hidden>
               <input type="hidden" id="claim-item-id" />
 
               <div class="field" data-field="message">
@@ -585,7 +594,7 @@
          which provider to use and loads only that one - Google Maps, or the
          Leaflet build in public/vendor, which is same-origin and so cannot be
          taken out by a CDN outage. -->
-    <script defer src="map.js?v=1"></script>
-    <script defer src="script.js?v=9"></script>
+    <script defer src="map.js?v=2"></script>
+    <script defer src="script.js?v=10"></script>
   </body>
 </html>

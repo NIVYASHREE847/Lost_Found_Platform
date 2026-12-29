@@ -432,7 +432,24 @@
 
   $('search-items').addEventListener('click', () => goToFeed(true));
 
+  const FEED_PAGE = 200; // rows the server sends at a time, see lib/store.js
+  const MAX_ITEMS = 5000;
+  let feedRun = 0;
+
+  /** Search and shared links look only at what is loaded, so load everything. */
+  async function fetchOlderItems(run) {
+    let last = allItems;
+    while (last.length >= FEED_PAGE && allItems.length < MAX_ITEMS) {
+      const response = await request('/api/items?before=' + last[last.length - 1].id, {}, 20000);
+      if (!response.ok) throw new Error('Feed responded ' + response.status);
+      last = await response.json();
+      if (run !== feedRun) return;
+      allItems = allItems.concat(last);
+    }
+  }
+
   async function fetchItems() {
+    const run = ++feedRun;
     showSkeletons();
     try {
       const response = await request('/api/items', {}, 20000);
@@ -442,10 +459,17 @@
       const data = await response.json();
       if (!Array.isArray(data)) throw new Error('Unexpected feed shape');
 
+      if (run !== feedRun) return; // a newer load has taken over
       allItems = data;
       applyFilter();
+      if (data.length >= FEED_PAGE) {
+        await fetchOlderItems(run).catch((err) => console.error('Older items missing:', err));
+        if (run !== feedRun) return;
+        applyFilter();
+      }
       openFromHash();
     } catch (err) {
+      if (run !== feedRun) return;
       console.error('Could not load items:', err);
       allItems = [];
       itemsGrid.setAttribute('aria-busy', 'false');
@@ -557,7 +581,24 @@
     $('latitude').value = lat;
     $('longitude').value = lng;
     if (pickerMap) pickerMap.setPin(lat, lng);
+    removePinBtn.hidden = false;
   }
+
+  // Also needed after posting: form.reset() leaves hidden inputs as they are,
+  // and the next report would be published at the place of the previous one.
+  function clearPin() {
+    reportKey = null;
+    $('latitude').value = '';
+    $('longitude').value = '';
+    if (pickerMap) pickerMap.clearPin();
+    removePinBtn.hidden = true;
+  }
+
+  const removePinBtn = $('remove-pin');
+  removePinBtn.addEventListener('click', () => {
+    clearPin();
+    locateBtn.focus();
+  });
 
   let pickerPromise = null;
 
@@ -625,12 +666,52 @@
   const filePreview = $('file-preview');
   const MAX_BYTES = 4 * 1024 * 1024;
 
-  fileInput.addEventListener('change', () => {
-    const file = fileInput.files[0];
+  const SHRINK_ABOVE = 1024 * 1024;
+  const MAX_SIDE = 1600; // the server keeps no more than this either
+
+  /** Phone photos are often larger than the server accepts, so scale them down. */
+  async function shrinkPhoto(file) {
+    if (file.size <= SHRINK_ABOVE) return file;
+    const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff'; // JPEG has no transparency and would show black
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' });
+  }
+
+  let photoJob = 0;
+  let photoReady = Promise.resolve(); // posting waits for this
+
+  async function preparePhoto() {
+    const job = ++photoJob;
+    let file = fileInput.files[0];
     if (!file) {
       fileDrop.classList.remove('has-file');
       fileName.textContent = 'Tap to take or choose a photo';
       return;
+    }
+
+    try {
+      const smaller = await shrinkPhoto(file);
+      if (job !== photoJob) return; // another photo was chosen meanwhile
+      if (smaller !== file) {
+        const list = new DataTransfer();
+        list.items.add(smaller);
+        fileInput.files = list.files;
+        file = smaller;
+      }
+    } catch (err) {
+      // Not fatal: the photo may still be small enough as it is.
+      console.log('Photo not scaled down:', err.message);
+      if (job !== photoJob) return;
     }
 
     // Checked here as well as server-side so the person finds out before
@@ -650,6 +731,10 @@
     filePreview.addEventListener('load', () => URL.revokeObjectURL(filePreview.src), {
       once: true
     });
+  }
+
+  fileInput.addEventListener('change', () => {
+    photoReady = preparePhoto();
   });
 
   /* ------------------------------------------------------- 8. report form */
@@ -694,7 +779,9 @@
       [$('location'), (v) => v.trim().length >= 2, 'Please say roughly where it was.'],
       [
         $('date_found_lost'),
-        (v) => Boolean(v) && new Date(v) <= new Date(),
+        // With a time, as a date alone is read as UTC: today would still be in
+        // the future in India until 05:30.
+        (v) => Boolean(v) && new Date(v + 'T00:00:00') <= new Date(),
         'Please pick a date that is not in the future.'
       ],
       [$('time_found_lost'), (v) => Boolean(v), 'Please pick a time.'],
@@ -723,11 +810,20 @@
     setStatus(reportStatus, 'Posting…', 'pending');
 
     try {
+      await photoReady;
+      if (!fileInput.files.length) {
+        setStatus(reportStatus, 'Please choose another photo.', 'error');
+        return;
+      }
       reportKey = reportKey || newRequestKey();
       const body = new FormData(reportForm);
       body.set('request_key', reportKey);
       const response = await request('/api/items', { method: 'POST', body });
       const data = await response.json().catch(() => ({}));
+
+      // The report is stored, but the reply was cut off and took the private
+      // link with it. Asking again with the same key returns it.
+      if (response.ok && !data.manage_url) throw new Error('Incomplete reply');
 
       if (!response.ok) {
         setStatus(reportStatus, data.error || 'We could not post that. Please try again.', 'error');
@@ -738,7 +834,7 @@
       reportForm.reset();
       fileDrop.classList.remove('has-file');
       fileName.textContent = 'Tap to take or choose a photo';
-      if (pickerMap) pickerMap.clearPin();
+      clearPin();
 
       setStatus(
         reportStatus,
@@ -832,6 +928,7 @@
     // not after, or the claim posts to /api/items//claim and 404s.
     claimForm.reset();
     claimKey = null;
+    claimSubmit.disabled = false;
     $('claim-item-id').value = item.id;
 
     claimForm.hidden = true;
@@ -916,6 +1013,7 @@
       return;
     }
 
+    let sent = false;
     claimSubmit.disabled = true;
     setStatus(claimStatus, 'Sending…', 'pending');
 
@@ -935,7 +1033,8 @@
       }
 
       claimKey = null;
-      setStatus(claimStatus, data.message, 'success');
+      sent = true;
+      setStatus(claimStatus, data.message || 'Your message was saved.', 'success');
       toast(data.delivered ? 'Your message was sent.' : 'Your message was saved.', 'success');
       setTimeout(closeItem, 2200);
     } catch (err) {
@@ -946,7 +1045,8 @@
         'error'
       );
     } finally {
-      claimSubmit.disabled = false;
+      // Stays off once sent, as another press would be a second message.
+      claimSubmit.disabled = sent;
     }
   });
 

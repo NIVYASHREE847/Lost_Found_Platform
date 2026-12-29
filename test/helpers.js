@@ -92,7 +92,7 @@ function execute(state, text, params) {
   }
   if (/FROM items WHERE status = 'OPEN'/.test(text)) {
     return project(
-      items.filter((i) => i.status === 'OPEN'),
+      items.filter((i) => i.status === 'OPEN' && (!params.length || i.id < Number(params[0]))),
       text
     );
   }
@@ -185,12 +185,13 @@ function execute(state, text, params) {
   }
   if (/^SELECT id FROM email_outbox/.test(text))
     return outbox.filter(isDue).map(({ id }) => ({ id }));
-  if (/^UPDATE email_outbox SET lease_token/.test(text)) {
-    const row = outbox.find((r) => r.id === params[1] && (r.lease_token === params[2] || isDue(r)));
+  if (/^UPDATE email_outbox SET attempts/.test(text)) {
+    const [, lease, id] = params;
+    const row = outbox.find((r) => r.id === id && (r.lease_token === lease || isDue(r)));
     if (row) {
-      row.lease_token = params[0];
+      if (row.lease_token !== lease) row.attempts += 1;
+      row.lease_token = lease;
       row.lease_until = Date.now() + 60000;
-      row.attempts += 1;
     }
     return { affectedRows: row ? 1 : 0 };
   }
