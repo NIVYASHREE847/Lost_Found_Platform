@@ -575,7 +575,10 @@ test('mail settings work as pasted, and a failure keeps its cause', async () => 
 
     error = Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535 });
     const failed = await mailer.send({ to: 'a@example.com', subject: 's', html: 'x' });
-    assert.deepEqual(failed, { sent: false, reason: 'EAUTH 535' });
+    assert.deepEqual(failed, {
+      sent: false,
+      reason: 'EAUTH 535 si***@example.com password:16'
+    });
 
     // Elsewhere a space can be part of the password.
     load('site@example.com', 'two words', 'Outlook365');
