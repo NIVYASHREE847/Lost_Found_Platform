@@ -784,6 +784,17 @@ test('one inbox gets three codes an hour, however it is written or raced', async
   await askCode(app, 'jodoe@example.com').expect(200);
 });
 
+test('all addresses of one IPv6 network count as one visitor', async () => {
+  const { app, state } = makeApp();
+  const from = ['2001:db8:1:2::1', '2001:db8:1:2:aaaa::9', '2001:db8:9::1', '203.0.113.7'];
+  for (const [i, ip] of from.entries()) {
+    await askCode(app, `person${i}@example.com`).set('X-Forwarded-For', ip).expect(200);
+  }
+  const [a, b, c, d] = state.codes.slice(1).map((row) => row.requester_hash);
+  assert.equal(a, b);
+  assert.equal(new Set([a, c, d]).size, 3);
+});
+
 test('one visitor cannot use up the codes of everybody else', async () => {
   const { app, state } = makeApp();
   for (let i = 0; i < 30; i += 1) await askCode(app, `person${i}@example.com`).expect(200);

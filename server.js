@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 const multer = require('multer');
 const cloudinary = require('cloudinary').v2;
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
@@ -275,10 +275,12 @@ if (!process.env.IP_SALT) {
 }
 const IP_SALT = process.env.IP_SALT || crypto.randomBytes(32).toString('hex');
 
+// One IPv6 customer has a whole network of addresses, so those are reduced to
+// the network, as the rate limiters above do by themselves.
 const hashIp = (ip) =>
   crypto
     .createHash('sha256')
-    .update(String(ip) + IP_SALT)
+    .update(String(ipKeyGenerator(ip)) + IP_SALT)
     .digest('hex')
     .slice(0, 32);
 
