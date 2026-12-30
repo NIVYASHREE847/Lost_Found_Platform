@@ -952,8 +952,8 @@ textarea {
 
 .progress__bar i {
   height: 14px;
-  background: var(--surface-shade);
-  opacity: 0.35;
+  background: var(--line-strong);
+  opacity: 0.7;
 }
 
 .progress__bar i.is-done {
