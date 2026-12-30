@@ -5,14 +5,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Offline - Inocreal</title>
     <style>
+      @font-face {
+        font-family: 'Inocreal Pixel';
+        src: url('/fonts/inocreal-pixel.woff') format('woff');
+      }
+
       body {
         font-family:
           system-ui,
           -apple-system,
           'Segoe UI',
           sans-serif;
-        background: #0f172a;
-        color: #f8fafc;
+        background: #141931;
+        color: #f3f4ff;
         display: grid;
         place-items: center;
         min-height: 100vh;
@@ -26,22 +31,31 @@
       }
 
       h1 {
-        font-size: 1.5rem;
+        font:
+          30px 'Inocreal Pixel',
+          sans-serif;
         margin-bottom: 12px;
       }
 
       p {
-        color: #a8b8cc;
+        color: #c3c9ee;
         line-height: 1.6;
       }
 
       a {
         display: inline-block;
         margin-top: 20px;
-        background: #0284c7;
-        color: #fff;
-        padding: 12px 24px;
-        border-radius: 8px;
+        background: #ffc53d;
+        color: #2a1f45;
+        padding: 14px 24px;
+        box-shadow:
+          0 -4px 0 #070a19,
+          0 4px 0 #070a19,
+          -4px 0 0 #070a19,
+          4px 0 0 #070a19;
+        font:
+          20px 'Inocreal Pixel',
+          sans-serif;
         text-decoration: none;
       }
     </style>

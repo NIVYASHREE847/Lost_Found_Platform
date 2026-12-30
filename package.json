@@ -12,6 +12,7 @@
     "db:init": "node scripts/init_db.js",
     "test": "node --test \"test/*.test.js\"",
     "test:live": "node test/live/run.js",
+    "stamp": "node scripts/stamp-assets.js",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.{js,json,css,html,md}\""
   },

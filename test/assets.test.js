@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { stale } = require('../scripts/stamp-assets');
 
 const read = (p) => fs.readFileSync(path.join(__dirname, '..', 'public', p), 'utf8');
 
@@ -43,7 +44,7 @@ test('every precached shell asset exists on disk', () => {
 });
 
 test('the service worker precaches the exact stylesheet and manifest the page requests', () => {
-  const urls = [...read('index.html').matchAll(/href="([^":]+\?v=\d+)"/g)].map((m) => '/' + m[1]);
+  const urls = [...read('index.html').matchAll(/href="([^":]+\?v=\w+)"/g)].map((m) => '/' + m[1]);
   assert.equal(urls.length, 2);
   for (const url of urls) assert.ok(read('sw.js').includes(`'${url}'`), url + ' is not precached');
 });
@@ -66,8 +67,25 @@ test('the report form asks for no email unless its script confirms the address',
   assert.match(read('script.js'), /body\.delete\('without_email'\)/);
 });
 
-test('both font subsets are precached', () => {
+test('every changed file has a new address: run "npm run stamp" if this fails', () => {
+  assert.deepEqual([...stale().keys()], []);
+});
+
+test('files browsers may keep for a year are only requested by fingerprint', () => {
+  const { headers } = require('../vercel.json');
+  const rule = headers.find(({ source }) => source.includes('style.css'));
+  const kept = /\((.+)\)/.exec(rule.source)[1].split('|');
+  for (const page of ['index.html', 'PandP.html', 'TandC.html', 'sw.js']) {
+    for (const file of kept) {
+      const bare = new RegExp(`["'/]${file.replace('.', '\\.')}["']`);
+      assert.doesNotMatch(read(page), bare, `${page} requests ${file} without a fingerprint`);
+    }
+  }
+});
+
+test('all fonts are precached', () => {
   const sw = read('sw.js');
+  assert.match(sw, /inocreal-pixel\.woff/);
   assert.match(sw, /outfit-latin\.woff2/);
   assert.match(sw, /outfit-latin-ext\.woff2/);
 });

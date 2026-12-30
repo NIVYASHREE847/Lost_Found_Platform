@@ -10,22 +10,22 @@
  *   static assets-> stale-while-revalidate (fast, self-healing)
  *   /api/*       -> never cached; a stale lost-and-found feed is worse than none
  */
-const VERSION = 'v20';
+const VERSION = '3b0d1dd9';
 const SHELL_CACHE = `inocreal-shell-${VERSION}`;
 const ASSET_CACHE = `inocreal-assets-${VERSION}`;
 
-// Must match the query strings in index.html exactly. The Cache API keys on
-// the full URL, so a precached '/script.js' is never read by a page that asks
-// for '/script.js?v=7' - the precached copy was downloaded on every install
-// and never once served. test/assets.test.js holds the two files in step.
-const SCRIPT_URLS = ['/map.js?v=2', '/script.js?v=12'];
+// Must match the addresses in index.html exactly. The Cache API goes by the full
+// address, so a copy stored without its fingerprint would be downloaded on every
+// install and never used. scripts/stamp-assets.js writes these addresses and
+// VERSION; test/assets.test.js fails if that was forgotten.
+const SCRIPT_URLS = ['/map.js?v=eea8a724', '/game.js?v=964873b2', '/script.js?v=43b5ceb4'];
 
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/PandP.html',
   '/TandC.html',
-  '/style.css?v=6',
+  '/style.css?v=0ca9e37a',
   ...SCRIPT_URLS,
   '/logo.png',
   '/favicon.png',
@@ -33,9 +33,9 @@ const SHELL_ASSETS = [
   // The extended-Latin subset too, or an offline page with accented
   // characters falls back mid-render.
   '/fonts/outfit-latin-ext.woff2',
+  '/fonts/inocreal-pixel.woff',
   '/icons/icon-192.png',
-  '/icons/icon-512.png',
-  '/manifest.json?v=7',
+  '/manifest.json?v=3f824746',
   '/offline.html'
 ];
 

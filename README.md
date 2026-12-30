@@ -278,3 +278,20 @@ casual scripted abuse but is not a hard global cap. For a real one, back
 ## Licence
 
 ISC
+
+## Look and speed
+
+The interface is a small pixel-art town: the light theme is day, the dark theme
+is night. `public/game.js` draws it, along with the hidden-object game, sounds
+(off by default) and confetti. Nothing else depends on that file.
+
+- **After changing a script, stylesheet or the manifest in `public/`, run
+  `npm run stamp`.** Browsers keep these files for a year, so each is requested
+  with a fingerprint of its content. `npm test` fails if that was forgotten.
+- The headline font is drawn in `scripts/build-pixel-font.js`. Run that file to
+  rebuild `public/fonts/inocreal-pixel.woff`.
+- `regions` in `vercel.json` places the function in Singapore, next to the
+  database. Every query is a round trip, so keep the two together if the
+  database ever moves.
+- Pages are kept on Vercel's network until the next deployment, and photos are
+  shown as small copies made by Cloudinary.

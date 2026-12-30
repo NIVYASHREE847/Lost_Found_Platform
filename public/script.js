@@ -21,6 +21,10 @@
     return el;
   };
 
+  // Pixel pictures, sounds and confetti. The page works without them, so every
+  // call allows for game.js not having loaded.
+  const game = window.InocrealGame;
+
   const prefersReducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /**
@@ -72,9 +76,10 @@
     }
 
     root.setAttribute('data-theme', next);
+    // Both: which of the two applies depends on the system setting.
     document
-      .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', next === 'dark' ? '#12120f' : '#f7f6f3');
+      .querySelectorAll('meta[name="theme-color"]')
+      .forEach((meta) => meta.setAttribute('content', next === 'dark' ? '#141931' : '#dcebc3'));
 
     try {
       localStorage.setItem('inocreal-theme', next);
@@ -92,8 +97,10 @@
   function toast(message, kind = 'info') {
     const el = document.createElement('div');
     el.className = `toast toast--${kind}`;
-    el.append(svg(kind === 'error' ? 'i-alert' : 'i-check'), document.createTextNode(message));
+    const icon = kind === 'error' ? svg('i-alert') : (game?.sprite('coin') ?? svg('i-check'));
+    el.append(icon, document.createTextNode(message));
     toasts.appendChild(el);
+    if (kind === 'error') game?.play('error');
 
     const remove = () => {
       el.classList.add('is-leaving');
@@ -223,16 +230,32 @@
     return box;
   }
 
+  /**
+   * Stored photos are up to 1600 px wide. Cloudinary makes a small copy in the
+   * browser's best format when its address asks for one.
+   */
+  const CLOUDINARY_UPLOAD = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)/;
+  const photoAt = (url, width) =>
+    url.replace(CLOUDINARY_UPLOAD, `$1c_fill,g_auto,ar_4:3,w_${width},f_auto,q_auto/`);
+
   function mediaFor(item, alt) {
     if (!item.image_url) return placeholderMedia();
     const img = document.createElement('img');
-    img.src = item.image_url;
     img.alt = alt;
     img.loading = 'lazy';
     img.decoding = 'async';
     img.width = 400;
     img.height = 300;
-    img.addEventListener('error', () => img.replaceWith(placeholderMedia()), { once: true });
+    if (CLOUDINARY_UPLOAD.test(item.image_url)) {
+      img.sizes = '(min-width: 40rem) 22rem, 92vw';
+      img.srcset = [400, 800].map((w) => `${photoAt(item.image_url, w)} ${w}w`).join(', ');
+    }
+    img.src = item.image_url;
+    img.addEventListener('error', () => {
+      if (img.srcset)
+        img.removeAttribute('srcset'); // falls back to the stored photo
+      else img.replaceWith(placeholderMedia());
+    });
     return img;
   }
 
@@ -302,12 +325,13 @@
     wrap.className = 'feed-state';
     const p = document.createElement('p');
     p.textContent = message;
-    wrap.append(svg(icon), p);
+    const image = (icon === 'i-inbox' && game?.sprite('board')) || svg(icon);
+    wrap.append(image, p);
 
     if (actionLabel) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'btn btn--secondary btn--sm';
+      btn.className = 'btn btn--primary';
       btn.textContent = actionLabel;
       btn.addEventListener('click', onAction);
       wrap.appendChild(btn);
@@ -324,15 +348,63 @@
     }
   }
 
+  // Cards are added as the reader gets to them. The board can hold thousands,
+  // and building them all made every keystroke in the search field slow.
+  const CARDS_AT_ONCE = 24;
+  const itemsMore = $('items-more');
+  let waitingItems = [];
+
+  function addCards() {
+    const frag = document.createDocumentFragment();
+    const cards = waitingItems.splice(0, CARDS_AT_ONCE).map((item) => {
+      const card = itemCard(item);
+      frag.appendChild(card);
+      return card;
+    });
+    itemsGrid.appendChild(frag);
+    cards.forEach(reveal);
+    // The observer speaks up only when the marker comes into view, so it is
+    // asked again: these cards may not have pushed the marker out of it.
+    if (moreObserver && waitingItems.length) {
+      moreObserver.unobserve(itemsMore);
+      moreObserver.observe(itemsMore);
+    }
+  }
+
+  const moreObserver =
+    'IntersectionObserver' in window
+      ? new IntersectionObserver(
+          (entries) => {
+            if (waitingItems.length && entries.at(-1).isIntersecting) addCards();
+          },
+          { rootMargin: '800px' }
+        )
+      : null;
+
+  function showCounts() {
+    const lost = allItems.filter((item) => item.type === 'LOST').length;
+    const counts = { ALL: allItems.length, LOST: lost, FOUND: allItems.length - lost };
+    chips.forEach((chip) => {
+      chip.querySelector('.chip__count').textContent = counts[chip.dataset.filter];
+    });
+  }
+
   function renderItems(items) {
     itemsGrid.setAttribute('aria-busy', 'false');
     itemsGrid.replaceChildren();
+    waitingItems = [];
+    showCounts();
 
     const total = allItems.length;
     if (!total) {
       resultCount.textContent = '';
       itemsGrid.appendChild(
-        feedState('i-inbox', 'No items reported yet. Be the first to post one.')
+        feedState(
+          'i-inbox',
+          'The board is empty right now. Lost or found something? Pin up the first card.',
+          'Report an item',
+          goToReport
+        )
       );
       return;
     }
@@ -349,14 +421,9 @@
       return;
     }
 
-    const frag = document.createDocumentFragment();
-    const cards = items.map((item) => {
-      const card = itemCard(item);
-      frag.appendChild(card);
-      return card;
-    });
-    itemsGrid.appendChild(frag);
-    cards.forEach(reveal);
+    waitingItems = [...items];
+    do addCards();
+    while (!moreObserver && waitingItems.length);
   }
 
   function applyFilter() {
@@ -405,9 +472,14 @@
   });
 
   const feedSection = $('feed');
+  const smooth = () => (prefersReducedMotion() ? 'auto' : 'smooth');
+
+  function goToReport() {
+    $('report').scrollIntoView({ behavior: smooth(), block: 'start' });
+  }
 
   function goToFeed(focusSearch) {
-    feedSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    feedSection.scrollIntoView({ behavior: smooth(), block: 'start' });
     // Focusing first would make the browser jump straight to the field and
     // cancel the smooth scroll, so it waits for the scroll to settle.
     if (focusSearch) setTimeout(() => searchInput.focus({ preventScroll: true }), 450);
@@ -430,7 +502,23 @@
     goToFeed(false);
   });
 
-  $('search-items').addEventListener('click', () => goToFeed(true));
+  // The bar at the bottom of a phone screen.
+  const shortcuts = {
+    browse: () => goToFeed(false),
+    search: () => goToFeed(true),
+    report: goToReport
+  };
+  document
+    .querySelectorAll('[data-go]')
+    .forEach((button) => button.addEventListener('click', shortcuts[button.dataset.go]));
+
+  // "/" starts a search, as on many sites, unless the visitor is typing.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.target.closest('input, textarea') || itemModal.classList.contains('is-open')) return;
+    e.preventDefault();
+    goToFeed(true);
+  });
 
   const FEED_PAGE = 200; // rows the server sends at a time, see lib/store.js
   const MAX_ITEMS = 5000;
@@ -507,6 +595,11 @@
     const wrap = document.createElement('div');
     wrap.className = 'map-popup';
 
+    const tag = document.createElement('span');
+    const type = item.type === 'FOUND' ? 'FOUND' : 'LOST';
+    tag.className = 'tag tag--' + type;
+    tag.textContent = type;
+
     const title = document.createElement('h3');
     title.textContent = item.item_name;
 
@@ -529,7 +622,7 @@
     details.textContent = 'View details';
 
     actions.append(maps, details);
-    wrap.append(title, metaLine('i-pin', item.location), actions);
+    wrap.append(tag, title, metaLine('i-pin', item.location), actions);
     return wrap;
   }
 
@@ -687,6 +780,18 @@
     return new File([blob], file.name.replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' });
   }
 
+  let photoUrl = ''; // of the chosen photo, for the two places that show it
+
+  function showPhoto(file) {
+    if (photoUrl) URL.revokeObjectURL(photoUrl);
+    photoUrl = file ? URL.createObjectURL(file) : '';
+    fileDrop.classList.toggle('has-file', Boolean(file));
+    fileName.textContent = file ? file.name : 'Tap to take or choose a photo';
+    if (file) filePreview.src = photoUrl;
+    else filePreview.removeAttribute('src');
+    showProgress();
+  }
+
   let photoJob = 0;
   let photoReady = Promise.resolve(); // posting waits for this
 
@@ -694,8 +799,7 @@
     const job = ++photoJob;
     let file = fileInput.files[0];
     if (!file) {
-      fileDrop.classList.remove('has-file');
-      fileName.textContent = 'Tap to take or choose a photo';
+      showPhoto(null);
       return;
     }
 
@@ -718,19 +822,14 @@
     // waiting through an upload that is going to be rejected anyway.
     if (file.size > MAX_BYTES) {
       fileInput.value = '';
-      fileDrop.classList.remove('has-file');
+      showPhoto(null);
       markInvalid(fileInput, 'That photo is over 4 MB. Please choose a smaller one.');
       toast('That photo is too large (max 4 MB).', 'error');
       return;
     }
 
     clearInvalid(fileInput);
-    fileDrop.classList.add('has-file');
-    fileName.textContent = file.name;
-    filePreview.src = URL.createObjectURL(file);
-    filePreview.addEventListener('load', () => URL.revokeObjectURL(filePreview.src), {
-      once: true
-    });
+    showPhoto(file);
   }
 
   fileInput.addEventListener('change', () => {
@@ -753,8 +852,66 @@
       clearInvalid(e.target);
       // The code is not part of the report.
       if (e.target !== codeInput) reportKey = null;
+      showProgress();
     })
   );
+
+  /* What the form cannot do without. Used to check it before posting, and to
+     show how far the reporter has come. */
+  const REQUIRED = [
+    [$('item_name'), (v) => v.trim().length >= 2, 'Please give the item a short name.'],
+    [fileInput, () => fileInput.files.length > 0, 'A photo is required.'],
+    [$('location'), (v) => v.trim().length >= 2, 'Please say roughly where it was.'],
+    [
+      $('date_found_lost'),
+      // With a time, as a date alone is read as UTC: today would still be in
+      // the future in India until 05:30.
+      (v) => Boolean(v) && new Date(v + 'T00:00:00') <= new Date(),
+      'Please pick a date that is not in the future.'
+    ],
+    [$('time_found_lost'), (v) => Boolean(v), 'Please pick a time.'],
+    [$('contact_info'), isContact, 'Please enter a valid email address or phone number.']
+  ];
+
+  const progress = $('report-progress');
+  const progressBar = progress.querySelector('.progress__bar');
+  progressBar.append(...REQUIRED.map(() => document.createElement('i')));
+  progress.hidden = false;
+
+  const preview = $('report-preview');
+  preview.hidden = false;
+
+  /** Progress, and the card as it will look on the board. */
+  function showProgress() {
+    const done = REQUIRED.map(([input, test]) => test(input.value.trim()));
+    const count = done.filter(Boolean).length;
+    [...progressBar.children].forEach((square, i) => square.classList.toggle('is-done', i < count));
+    progress.querySelector('.progress__text').textContent =
+      count === REQUIRED.length
+        ? 'All filled in. Ready to post.'
+        : `${count} of ${REQUIRED.length} filled in`;
+    reportForm.querySelectorAll('.fieldset').forEach((set) => {
+      const own = done.filter((_, i) => set.contains(REQUIRED[i][0]));
+      set.classList.toggle('is-done', own.every(Boolean));
+    });
+
+    const date = $('date_found_lost').value;
+    const time = $('time_found_lost').value;
+    const box = $('preview-card');
+    const shownPhoto = box.querySelector('img');
+    const card = itemCard({
+      type: reportForm.elements.type.value,
+      item_name: $('item_name').value.trim() || 'Item name',
+      location: $('location').value.trim() || 'Where it was',
+      date_found_lost: date || 'Date',
+      time_found_lost: time || 'time',
+      unique_identifiers: $('unique_identifiers').value.trim(),
+      image_url: photoUrl
+    });
+    // Loading the same photo again at every keystroke would make it flicker.
+    if (photoUrl && shownPhoto?.src === photoUrl) card.querySelector('img').replaceWith(shownPhoto);
+    box.replaceChildren(card);
+  }
 
   /* The email address is confirmed with a code before the report is posted: the
      private link goes there, and a typing mistake would give it to a stranger. */
@@ -921,23 +1078,8 @@
   reportForm.addEventListener('submit', async (e) => {
     e.preventDefault();
 
-    const checks = [
-      [$('item_name'), (v) => v.trim().length >= 2, 'Please give the item a short name.'],
-      [$('location'), (v) => v.trim().length >= 2, 'Please say roughly where it was.'],
-      [
-        $('date_found_lost'),
-        // With a time, as a date alone is read as UTC: today would still be in
-        // the future in India until 05:30.
-        (v) => Boolean(v) && new Date(v + 'T00:00:00') <= new Date(),
-        'Please pick a date that is not in the future.'
-      ],
-      [$('time_found_lost'), (v) => Boolean(v), 'Please pick a time.'],
-      [$('contact_info'), isContact, 'Please enter a valid email address or phone number.'],
-      [fileInput, () => fileInput.files.length > 0, 'A photo is required.']
-    ];
-
     let firstBad = null;
-    checks.forEach(([input, test, message]) => {
+    REQUIRED.forEach(([input, test, message]) => {
       if (test(input.value)) {
         clearInvalid(input);
       } else {
@@ -948,8 +1090,9 @@
 
     if (firstBad) {
       setStatus(reportStatus, 'Please fix the highlighted fields.', 'error');
-      firstBad.focus();
-      fieldOf(firstBad)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      game?.play('error');
+      firstBad.focus({ preventScroll: true });
+      fieldOf(firstBad)?.scrollIntoView({ behavior: smooth(), block: 'center' });
       return;
     }
 
@@ -992,8 +1135,7 @@
       skippedEmail = null;
       hideCodeField();
       reportForm.reset();
-      fileDrop.classList.remove('has-file');
-      fileName.textContent = 'Tap to take or choose a photo';
+      showPhoto(null);
       clearPin();
 
       let posted = 'Posted.';
@@ -1007,6 +1149,7 @@
       setStatus(reportStatus, posted, 'success');
       if (data.manage_url) showManageLink(data.manage_url);
       toast('Your item is now live.', 'success');
+      game?.celebrate(reportSubmit);
       fetchItems();
     } catch (err) {
       console.error('Report failed:', err);
@@ -1029,6 +1172,7 @@
   const claimMessage = $('claim-message');
   const claimContact = $('claim-contact');
   const startClaimBtn = $('start-claim');
+  const shareBtn = $('share-item');
   let lastFocused = null;
   let claimKey = null; // as reportKey, for the message form
 
@@ -1095,12 +1239,13 @@
 
     claimForm.hidden = true;
     startClaimBtn.hidden = false;
+    game?.play('open');
     setStatus(claimStatus, '', null);
 
     itemModal.classList.add('is-open');
     itemModal.removeAttribute('aria-hidden');
     document.body.style.overflow = 'hidden';
-    itemModal.querySelector('.modal__panel').scrollTop = 0;
+    itemModal.querySelector('.detail').scrollTop = 0;
     itemModal.querySelector('[data-close]').focus();
     document.addEventListener('keydown', trapFocus);
 
@@ -1127,6 +1272,21 @@
     startClaimBtn.hidden = true;
     claimForm.hidden = false;
     claimMessage.focus();
+  });
+
+  shareBtn.addEventListener('click', async () => {
+    const link = { title: $('detail-name').textContent, url: location.href };
+    try {
+      if (navigator.share) {
+        await navigator.share(link);
+      } else {
+        await navigator.clipboard.writeText(link.url);
+        toast('Link copied.', 'success');
+      }
+    } catch (err) {
+      // Closing the share sheet is not an error.
+      if (err.name !== 'AbortError') toast('Copy the address of this page to share it.', 'error');
+    }
   });
 
   document.addEventListener('click', (e) => {
@@ -1198,6 +1358,7 @@
       sent = true;
       setStatus(claimStatus, data.message || 'Your message was saved.', 'success');
       toast(data.delivered ? 'Your message was sent.' : 'Your message was saved.', 'success');
+      game?.celebrate(claimSubmit);
       setTimeout(closeItem, 2200);
     } catch (err) {
       console.error('Claim failed:', err);
@@ -1265,9 +1426,6 @@
     ensurePicker();
   }
 
+  showProgress();
   fetchItems();
-
-  document
-    .querySelectorAll('.step-card, #feed .section__head, #report .section__head, .form-card')
-    .forEach(reveal);
 })();

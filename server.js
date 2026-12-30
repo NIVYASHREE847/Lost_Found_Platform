@@ -144,6 +144,13 @@ app.use(
       // The service worker must never be served stale or it can pin an old
       // build in place indefinitely.
       if (filePath.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
+      // Vercel's network keeps the pages near the visitor, so opening one does
+      // not wait for this function. It drops them with every deployment, and
+      // browsers still ask each time.
+      if (filePath.endsWith('.html')) {
+        res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+        res.setHeader('Vercel-CDN-Cache-Control', 'public, max-age=86400');
+      }
     }
   })
 );
@@ -339,14 +346,19 @@ const BAD_REQUEST_KEY = { error: 'request_key must be a version 4 UUID' };
 const page = (title, body, extra = '') => `<!doctype html><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} - Inocreal</title>
-<style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#f8fafc;display:grid;
-place-items:center;min-height:100vh;margin:0;padding:24px;text-align:center}
-a{color:#7dd3fc}main{max-width:32rem}
-ul{list-style:none;padding:0;text-align:left}
-li{border:1px solid #334155;border-radius:6px;padding:12px 16px;margin:12px 0;
-overflow-wrap:anywhere}li p{margin:0 0 8px}small{color:#94a3b8}
-button{font:inherit;background:#0284c7;color:#fff;border:0;border-radius:6px;
-padding:12px 22px;cursor:pointer}</style>
+<style>@font-face{font-family:Pixel;src:url(/fonts/inocreal-pixel.woff) format("woff")}
+body{font:1rem/1.55 system-ui,sans-serif;background:#141931;color:#f3f4ff;display:grid;
+place-items:center;min-height:100vh;margin:0;padding:24px;box-sizing:border-box}
+main{width:100%;max-width:36rem;box-sizing:border-box;padding:24px;background:#28315f;
+box-shadow:0 -4px 0 #070a19,0 4px 0 #070a19,-4px 0 0 #070a19,4px 0 0 #070a19}
+h1{font-size:1.75rem;line-height:1.2;margin:0 0 16px;overflow-wrap:anywhere}
+h2{font:20px/1.2 Pixel,sans-serif;margin:32px 0 12px}a{color:#a9b8ff}
+ul{list-style:none;padding:0}
+li{background:#1a2147;border:3px solid #6b77b5;padding:12px 16px;margin:12px 0;
+overflow-wrap:anywhere}li p{margin:0 0 8px}small{color:#c3c9ee}
+button{font:20px/1 Pixel,sans-serif;background:#ffc53d;color:#2a1f45;border:0;margin:4px;
+padding:14px 20px;cursor:pointer;box-shadow:0 -4px 0 #070a19,0 4px 0 #070a19,-4px 0 0 #070a19,4px 0 0 #070a19}
+:focus-visible{outline:3px solid #ffc53d;outline-offset:6px}</style>
 <main><h1>${title}</h1><p>${body}</p>${extra}<p><a href="/">Back to Inocreal</a></p></main>`;
 
 /* ------------------------------------------------------------------ routes */

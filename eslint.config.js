@@ -64,6 +64,8 @@ module.exports = [
         location: 'readonly',
         IntersectionObserver: 'readonly',
         MutationObserver: 'readonly',
+        ResizeObserver: 'readonly',
+        getComputedStyle: 'readonly',
         Promise: 'readonly',
         Map: 'readonly',
         Set: 'readonly',

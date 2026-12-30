@@ -9,15 +9,18 @@
       content="Search what you lost, or post what you found. Anyone who recognises an item sends a message through us — contact details stay private."
     />
     <meta name="author" content="Inocreal" />
-    <meta name="theme-color" content="#f7f6f3" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#12120f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#dcebc3" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#141931" media="(prefers-color-scheme: dark)" />
 
     <link rel="icon" type="image/png" href="favicon.png" />
     <link rel="apple-touch-icon" href="icons/icon-192.png" />
-    <link rel="manifest" href="manifest.json?v=7" />
+    <link rel="manifest" href="manifest.json?v=3f824746" />
 
     <link rel="preload" href="fonts/outfit-latin.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="style.css?v=6" />
+    <link rel="preload" href="fonts/inocreal-pixel.woff" as="font" type="font/woff" crossorigin />
+    <!-- The same request script.js makes, started before the script has arrived. -->
+    <link rel="preload" href="/api/items" as="fetch" crossorigin />
+    <link rel="stylesheet" href="style.css?v=0ca9e37a" />
 
     <script>
       // Applied before first paint so the correct theme is painted once,
@@ -117,6 +120,18 @@
         <symbol id="i-post" viewBox="0 0 24 24">
           <path d="M12 5v14M5 12h14" />
         </symbol>
+        <symbol id="i-share" viewBox="0 0 24 24">
+          <path d="M12 15V4m0 0L8 8m4-4 4 4" />
+          <path d="M5 12v7h14v-7" />
+        </symbol>
+        <symbol id="i-sound" viewBox="0 0 24 24">
+          <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5Z" />
+          <path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />
+        </symbol>
+        <symbol id="i-mute" viewBox="0 0 24 24">
+          <path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5Z" />
+          <path d="m16 9.5 5 5m0-5-5 5" />
+        </symbol>
         <symbol id="i-arrow" viewBox="0 0 24 24">
           <path d="M5 12h14m0 0-5-5m5 5-5 5" />
         </symbol>
@@ -144,7 +159,29 @@
           <span>Install</span>
         </button>
 
-        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch theme">
+        <!-- Shown by game.js, which makes the sounds. Off until asked for. -->
+        <button
+          type="button"
+          class="hud-button"
+          id="sound-toggle"
+          aria-label="Sound effects"
+          aria-pressed="false"
+          hidden
+        >
+          <svg class="icon icon-sound" aria-hidden="true">
+            <use href="#i-sound" />
+          </svg>
+          <svg class="icon icon-mute" aria-hidden="true">
+            <use href="#i-mute" />
+          </svg>
+        </button>
+
+        <button
+          type="button"
+          class="hud-button theme-toggle"
+          id="theme-toggle"
+          aria-label="Switch between day and night"
+        >
           <svg class="icon icon-sun" aria-hidden="true">
             <use href="#i-sun" />
           </svg>
@@ -157,54 +194,60 @@
 
     <main id="main">
       <section class="hero">
-        <div class="hero__pattern" aria-hidden="true"></div>
         <div class="container hero__inner">
-          <p class="eyebrow">Free · No account needed</p>
-          <h1>Lost something? Start by <em>searching</em> for it.</h1>
-          <p class="hero__lead">
-            Someone may have already handed it in. Search the board below, or post what you found —
-            your phone number and email are never shown on this site.
-          </p>
+          <div class="panel hero__panel" id="hero-panel">
+            <h1>Lost something? Start by <em>searching</em> for it.</h1>
+            <p class="hero__lead">
+              Someone may have already handed it in. Search the board, or post what you found. It is
+              free, needs no account, and never shows your phone number or email.
+            </p>
 
-          <!-- Search lives in the hero because searching, not posting, is
-                     what most visitors arrive to do. -->
-          <form class="hero__search" id="hero-search-form" role="search">
-            <label class="visually-hidden" for="hero-search">Search lost and found items</label>
-            <svg class="icon" aria-hidden="true">
-              <use href="#i-search" />
-            </svg>
-            <input
-              type="text"
-              id="hero-search"
-              placeholder="Umbrella, wallet, keys, Central Park…"
-              autocomplete="off"
-            />
-            <button type="submit" class="btn btn--primary">Search</button>
-          </form>
-
-          <!-- The two things a first-time visitor wants are one tap
-                     away: look through everything, or narrow it down. The
-                     third posts an item. No scrolling required to find any
-                     of them. -->
-          <div class="hero__actions">
-            <button type="button" class="btn btn--primary" id="browse-items">
-              <svg class="icon" aria-hidden="true">
-                <use href="#i-grid" />
-              </svg>
-              Browse all items
-            </button>
-            <button type="button" class="btn btn--secondary" id="search-items">
+            <!-- Search comes first because searching, not posting, is what most
+                 visitors arrive to do. -->
+            <form class="hero__search" id="hero-search-form" role="search">
+              <label class="visually-hidden" for="hero-search">Search lost and found items</label>
               <svg class="icon" aria-hidden="true">
                 <use href="#i-search" />
               </svg>
-              Search &amp; filter
+              <input
+                type="text"
+                id="hero-search"
+                placeholder="Umbrella, wallet, keys…"
+                autocomplete="off"
+              />
+              <button type="submit" class="btn btn--primary">Search</button>
+            </form>
+
+            <div class="hero__actions">
+              <button type="button" class="btn btn--secondary" id="browse-items">
+                <svg class="icon" aria-hidden="true">
+                  <use href="#i-grid" />
+                </svg>
+                Browse all
+              </button>
+              <a class="btn btn--secondary" href="#report">
+                <svg class="icon" aria-hidden="true">
+                  <use href="#i-post" />
+                </svg>
+                Report an item
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <!-- Painted by game.js: a town with five lost things in it. Extra fun,
+             nothing on the page depends on it. -->
+        <div class="scene" id="scene">
+          <canvas aria-hidden="true"></canvas>
+          <div class="scene__spots" id="scene-spots" role="group" aria-label="Mini-game"></div>
+          <div class="scene__hud">
+            <p id="scene-score" role="status">
+              Five things are lost in this town. Can you spot them?
+            </p>
+            <ul class="scene__slots" id="scene-slots" aria-hidden="true"></ul>
+            <button type="button" class="btn btn--primary btn--sm" id="scene-again" hidden>
+              Play again
             </button>
-            <a class="btn btn--ghost" href="#report">
-              <svg class="icon" aria-hidden="true">
-                <use href="#i-post" />
-              </svg>
-              Report an item
-            </a>
           </div>
         </div>
       </section>
@@ -214,12 +257,12 @@
         <div class="container">
           <ol class="steps">
             <li class="step-card">
-              <span class="step-card__num">1</span>
+              <span class="step-card__art" data-sprite="board"></span>
               <h2>Post or search</h2>
-              <p>Describe the item and add a photo. No sign-up, no account, nothing to remember.</p>
+              <p>Describe the item and add a photo. No sign-up, nothing to remember.</p>
             </li>
             <li class="step-card">
-              <span class="step-card__num">2</span>
+              <span class="step-card__art" data-sprite="letter"></span>
               <h2>We pass the message</h2>
               <p>
                 Whoever recognises it writes to you through us. Neither side ever sees the other's
@@ -227,7 +270,7 @@
               </p>
             </li>
             <li class="step-card">
-              <span class="step-card__num">3</span>
+              <span class="step-card__art" data-sprite="chest"></span>
               <h2>You decide</h2>
               <p>
                 Their message arrives in your inbox with a way to reply. Ask for proof, then arrange
@@ -242,7 +285,7 @@
       <section class="section" id="feed">
         <div class="container">
           <div class="section__head">
-            <h2>Recent items</h2>
+            <h2>The board</h2>
             <p>Recognise something? Send a message and we will pass it on.</p>
           </div>
 
@@ -257,7 +300,9 @@
                 id="item-search"
                 placeholder="Search items, places, details…"
                 autocomplete="off"
+                aria-keyshortcuts="/"
               />
+              <kbd class="search__key" aria-hidden="true">/</kbd>
             </div>
             <button type="button" class="btn btn--secondary" id="toggle-view" aria-pressed="false">
               <svg class="icon" aria-hidden="true">
@@ -270,19 +315,21 @@
           <div class="feed-filters">
             <div class="chips" role="group" aria-label="Filter by type">
               <button type="button" class="chip is-active" data-filter="ALL" aria-pressed="true">
-                All
+                All <span class="chip__count"></span>
               </button>
               <button type="button" class="chip" data-filter="LOST" aria-pressed="false">
-                Lost
+                Lost <span class="chip__count"></span>
               </button>
               <button type="button" class="chip" data-filter="FOUND" aria-pressed="false">
-                Found
+                Found <span class="chip__count"></span>
               </button>
             </div>
             <p class="result-count" id="result-count" role="status" aria-live="polite"></p>
           </div>
 
           <div class="items-grid" id="items-grid" aria-busy="true"></div>
+          <!-- Reaching it adds the next cards, see renderItems in script.js. -->
+          <div id="items-more" aria-hidden="true"></div>
           <div class="items-map" id="items-map" hidden></div>
         </div>
       </section>
@@ -295,203 +342,220 @@
             <p>Three short questions. It takes about a minute.</p>
           </div>
 
-          <!-- method and action matter only if the script fails to load: without them the
+          <div class="report">
+            <!-- method and action matter only if the script fails to load: without them the
                browser would put the contact details into the address bar. -->
-          <form
-            class="form-card"
-            id="report-form"
-            method="post"
-            action="/api/items"
-            enctype="multipart/form-data"
-            novalidate
-          >
-            <fieldset class="fieldset">
-              <legend class="fieldset__legend"><span class="step">1</span> What is it?</legend>
+            <form
+              class="form-card"
+              id="report-form"
+              method="post"
+              action="/api/items"
+              enctype="multipart/form-data"
+              novalidate
+            >
+              <div class="progress" id="report-progress" hidden>
+                <span class="progress__text"></span>
+                <span class="progress__bar" aria-hidden="true"></span>
+              </div>
 
-              <div class="field">
-                <span class="field-label" id="type-label">I have…</span>
-                <div class="segmented" role="radiogroup" aria-labelledby="type-label">
-                  <input type="radio" name="type" id="type-lost" value="LOST" checked />
-                  <label for="type-lost">Lost an item</label>
-                  <input type="radio" name="type" id="type-found" value="FOUND" />
-                  <label for="type-found">Found an item</label>
+              <fieldset class="fieldset">
+                <legend class="fieldset__legend"><span class="step">1</span> What is it?</legend>
+
+                <div class="field">
+                  <span class="field-label" id="type-label">I have…</span>
+                  <div class="segmented" role="radiogroup" aria-labelledby="type-label">
+                    <input type="radio" name="type" id="type-lost" value="LOST" checked />
+                    <label for="type-lost">Lost an item</label>
+                    <input type="radio" name="type" id="type-found" value="FOUND" />
+                    <label for="type-found">Found an item</label>
+                  </div>
                 </div>
-              </div>
 
-              <div class="field" data-field="item_name">
-                <label for="item_name">Item name</label>
-                <input
-                  type="text"
-                  id="item_name"
-                  name="item_name"
-                  required
-                  maxlength="120"
-                  placeholder="Blue umbrella"
-                  autocomplete="off"
-                />
-                <span class="error-message">Please give the item a short name.</span>
-              </div>
-
-              <div class="field" data-field="unique_identifiers">
-                <label for="unique_identifiers">Distinguishing details (optional)</label>
-                <textarea
-                  id="unique_identifiers"
-                  name="unique_identifiers"
-                  rows="3"
-                  maxlength="1000"
-                  placeholder="Scratches, stickers, what was inside, a serial number…"
-                ></textarea>
-                <span class="hint"
-                  >Shown on the listing. Details only the real owner would know help you tell a
-                  genuine claim from a chancer.</span
-                >
-              </div>
-
-              <div class="field" data-field="image">
-                <label for="image">Photo</label>
-                <div class="file-drop" id="file-drop">
-                  <input
-                    type="file"
-                    id="image"
-                    name="image"
-                    accept="image/jpeg,image/png,image/webp"
-                    required
-                    aria-describedby="image-hint"
-                  />
-                  <svg class="icon" aria-hidden="true">
-                    <use href="#i-camera" />
-                  </svg>
-                  <img
-                    class="file-drop__preview"
-                    id="file-preview"
-                    alt=""
-                    width="200"
-                    height="150"
-                  />
-                  <span class="file-drop__label" id="file-name">Tap to take or choose a photo</span>
-                  <span class="file-drop__meta" id="image-hint">JPEG, PNG or WebP</span>
-                </div>
-                <span class="error-message"
-                  >A photo is required — it is how people recognise the item.</span
-                >
-              </div>
-            </fieldset>
-
-            <fieldset class="fieldset">
-              <legend class="fieldset__legend"><span class="step">2</span> Where and when?</legend>
-
-              <div class="field" data-field="location">
-                <label for="location">Location</label>
-                <input
-                  type="text"
-                  id="location"
-                  name="location"
-                  required
-                  maxlength="180"
-                  placeholder="Central Park, near the boathouse"
-                  autocomplete="off"
-                />
-                <div class="map-picker" id="map-picker"></div>
-                <input type="hidden" id="latitude" name="latitude" />
-                <input type="hidden" id="longitude" name="longitude" />
-                <div class="map-actions">
-                  <span class="hint">Tap the map to drop a pin.</span>
-                  <button type="button" class="btn btn--ghost btn--sm" id="use-my-location">
-                    <svg class="icon" aria-hidden="true">
-                      <use href="#i-locate" />
-                    </svg>
-                    Use my location
-                  </button>
-                  <button type="button" class="btn btn--ghost btn--sm" id="remove-pin" hidden>
-                    Remove pin
-                  </button>
-                </div>
-                <span class="error-message">Please say roughly where it was.</span>
-              </div>
-
-              <div class="field-row">
-                <div class="field" data-field="date_found_lost">
-                  <label for="date_found_lost">Date</label>
-                  <input type="date" id="date_found_lost" name="date_found_lost" required />
-                  <span class="error-message">Please pick a date that is not in the future.</span>
-                </div>
-                <div class="field" data-field="time_found_lost">
-                  <label for="time_found_lost">Approximate time</label>
-                  <input type="time" id="time_found_lost" name="time_found_lost" required />
-                  <span class="error-message">Please pick a time.</span>
-                </div>
-              </div>
-            </fieldset>
-
-            <fieldset class="fieldset">
-              <legend class="fieldset__legend">
-                <span class="step">3</span> How do we reach you?
-              </legend>
-
-              <div class="field" data-field="contact_info">
-                <label for="contact_info">Your email or phone</label>
-                <input
-                  type="text"
-                  id="contact_info"
-                  name="contact_info"
-                  required
-                  maxlength="180"
-                  placeholder="you@example.com"
-                  autocomplete="email"
-                  aria-describedby="contact-privacy"
-                />
-                <span class="error-message"
-                  >Please enter a valid email address or phone number.</span
-                >
-                <p class="hint hint--privacy" id="contact-privacy">
-                  <svg class="icon" aria-hidden="true">
-                    <use href="#i-shield" />
-                  </svg>
-                  <span
-                    >Never shown on the site and never sent to anyone else's browser. When someone
-                    claims your item, their message appears on your private page. If you give an
-                    email address, we send you a code to confirm it, and then the messages too. You
-                    decide whether to reply.</span
-                  >
-                </p>
-              </div>
-
-              <!-- script.js removes this once the address is confirmed. -->
-              <input type="hidden" name="without_email" value="1" />
-
-              <!-- Shown by script.js after it asked for a code. The input has no name, so it is
-                   not part of the report. -->
-              <div class="field" id="email-code" hidden>
-                <div id="code-entry">
-                  <label class="field-label" for="email-code-input">Code from our email</label>
+                <div class="field" data-field="item_name">
+                  <label for="item_name">Item name</label>
                   <input
                     type="text"
-                    id="email-code-input"
-                    inputmode="numeric"
-                    autocomplete="one-time-code"
-                    maxlength="7"
-                    placeholder="123456"
-                    aria-describedby="email-code-hint"
+                    id="item_name"
+                    name="item_name"
+                    required
+                    maxlength="120"
+                    placeholder="Blue umbrella"
+                    autocomplete="off"
                   />
-                  <span class="error-message">Please enter the 6 digits from our email.</span>
+                  <span class="error-message">Please give the item a short name.</span>
                 </div>
-                <p class="hint" id="email-code-hint"></p>
-                <div class="code-actions">
-                  <button type="button" class="btn btn--ghost btn--sm" id="resend-code">
-                    Send a new code
-                  </button>
-                  <button type="button" class="btn btn--ghost btn--sm" id="skip-code">
-                    Post without email
-                  </button>
-                </div>
-              </div>
-            </fieldset>
 
-            <p class="form-status" id="report-status" role="status" aria-live="polite"></p>
-            <button type="submit" class="btn btn--primary btn--block" id="report-submit">
-              Post this item
-            </button>
-          </form>
+                <div class="field" data-field="unique_identifiers">
+                  <label for="unique_identifiers">Distinguishing details (optional)</label>
+                  <textarea
+                    id="unique_identifiers"
+                    name="unique_identifiers"
+                    rows="3"
+                    maxlength="1000"
+                    placeholder="Scratches, stickers, what was inside, a serial number…"
+                  ></textarea>
+                  <span class="hint"
+                    >Shown on the listing. Details only the real owner would know help you tell a
+                    genuine claim from a chancer.</span
+                  >
+                </div>
+
+                <div class="field" data-field="image">
+                  <label for="image">Photo</label>
+                  <div class="file-drop" id="file-drop">
+                    <input
+                      type="file"
+                      id="image"
+                      name="image"
+                      accept="image/jpeg,image/png,image/webp"
+                      required
+                      aria-describedby="image-hint"
+                    />
+                    <svg class="icon" aria-hidden="true">
+                      <use href="#i-camera" />
+                    </svg>
+                    <img
+                      class="file-drop__preview"
+                      id="file-preview"
+                      alt=""
+                      width="200"
+                      height="150"
+                    />
+                    <span class="file-drop__label" id="file-name"
+                      >Tap to take or choose a photo</span
+                    >
+                    <span class="file-drop__meta" id="image-hint">JPEG, PNG or WebP</span>
+                  </div>
+                  <span class="error-message"
+                    >A photo is required — it is how people recognise the item.</span
+                  >
+                </div>
+              </fieldset>
+
+              <fieldset class="fieldset">
+                <legend class="fieldset__legend">
+                  <span class="step">2</span> Where and when?
+                </legend>
+
+                <div class="field" data-field="location">
+                  <label for="location">Location</label>
+                  <input
+                    type="text"
+                    id="location"
+                    name="location"
+                    required
+                    maxlength="180"
+                    placeholder="Central Park, near the boathouse"
+                    autocomplete="off"
+                  />
+                  <div class="map-picker" id="map-picker"></div>
+                  <input type="hidden" id="latitude" name="latitude" />
+                  <input type="hidden" id="longitude" name="longitude" />
+                  <div class="map-actions">
+                    <span class="hint">Tap the map to drop a pin.</span>
+                    <button type="button" class="btn btn--ghost btn--sm" id="use-my-location">
+                      <svg class="icon" aria-hidden="true">
+                        <use href="#i-locate" />
+                      </svg>
+                      Use my location
+                    </button>
+                    <button type="button" class="btn btn--ghost btn--sm" id="remove-pin" hidden>
+                      Remove pin
+                    </button>
+                  </div>
+                  <span class="error-message">Please say roughly where it was.</span>
+                </div>
+
+                <div class="field-row">
+                  <div class="field" data-field="date_found_lost">
+                    <label for="date_found_lost">Date</label>
+                    <input type="date" id="date_found_lost" name="date_found_lost" required />
+                    <span class="error-message">Please pick a date that is not in the future.</span>
+                  </div>
+                  <div class="field" data-field="time_found_lost">
+                    <label for="time_found_lost">Approximate time</label>
+                    <input type="time" id="time_found_lost" name="time_found_lost" required />
+                    <span class="error-message">Please pick a time.</span>
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="fieldset">
+                <legend class="fieldset__legend">
+                  <span class="step">3</span> How do we reach you?
+                </legend>
+
+                <div class="field" data-field="contact_info">
+                  <label for="contact_info">Your email or phone</label>
+                  <input
+                    type="text"
+                    id="contact_info"
+                    name="contact_info"
+                    required
+                    maxlength="180"
+                    placeholder="you@example.com"
+                    autocomplete="email"
+                    aria-describedby="contact-privacy"
+                  />
+                  <span class="error-message"
+                    >Please enter a valid email address or phone number.</span
+                  >
+                  <p class="hint hint--privacy" id="contact-privacy">
+                    <svg class="icon" aria-hidden="true">
+                      <use href="#i-shield" />
+                    </svg>
+                    <span
+                      >Never shown on the site and never sent to anyone else's browser. When someone
+                      claims your item, their message appears on your private page. If you give an
+                      email address, we send you a code to confirm it, and then the messages too.
+                      You decide whether to reply.</span
+                    >
+                  </p>
+                </div>
+
+                <!-- script.js removes this once the address is confirmed. -->
+                <input type="hidden" name="without_email" value="1" />
+
+                <!-- Shown by script.js after it asked for a code. The input has no name, so it is
+                   not part of the report. -->
+                <div class="field" id="email-code" hidden>
+                  <div id="code-entry">
+                    <label class="field-label" for="email-code-input">Code from our email</label>
+                    <input
+                      type="text"
+                      id="email-code-input"
+                      inputmode="numeric"
+                      autocomplete="one-time-code"
+                      maxlength="7"
+                      placeholder="123456"
+                      aria-describedby="email-code-hint"
+                    />
+                    <span class="error-message">Please enter the 6 digits from our email.</span>
+                  </div>
+                  <p class="hint" id="email-code-hint"></p>
+                  <div class="code-actions">
+                    <button type="button" class="btn btn--ghost btn--sm" id="resend-code">
+                      Send a new code
+                    </button>
+                    <button type="button" class="btn btn--ghost btn--sm" id="skip-code">
+                      Post without email
+                    </button>
+                  </div>
+                </div>
+              </fieldset>
+
+              <p class="form-status" id="report-status" role="status" aria-live="polite"></p>
+              <button type="submit" class="btn btn--primary btn--block" id="report-submit">
+                Post this item
+              </button>
+            </form>
+
+            <!-- Filled by script.js while the form is filled in. -->
+            <aside class="preview" id="report-preview" aria-hidden="true" hidden>
+              <p class="preview__title">Your card on the board</p>
+              <div id="preview-card" inert></div>
+            </aside>
+          </div>
         </div>
       </section>
     </main>
@@ -605,6 +669,13 @@
               </button>
             </form>
 
+            <button type="button" class="btn btn--secondary btn--block" id="share-item">
+              <svg class="icon" aria-hidden="true">
+                <use href="#i-share" />
+              </svg>
+              Share this item
+            </button>
+
             <p class="modal__footer">
               <svg class="icon" aria-hidden="true">
                 <use href="#i-shield" />
@@ -619,13 +690,30 @@
       </div>
     </div>
 
+    <!-- Thumb-high shortcuts for phones, where the links in the header are hidden. -->
+    <nav class="tabbar" aria-label="Shortcuts">
+      <button type="button" data-go="browse">
+        <svg class="icon" aria-hidden="true"><use href="#i-grid" /></svg>
+        Browse
+      </button>
+      <button type="button" class="tabbar__main" data-go="report">
+        <svg class="icon" aria-hidden="true"><use href="#i-post" /></svg>
+        Report
+      </button>
+      <button type="button" data-go="search">
+        <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+        Search
+      </button>
+    </nav>
+
     <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
 
     <!-- Map assets are no longer fetched up front. map.js asks the server
          which provider to use and loads only that one - Google Maps, or the
          Leaflet build in public/vendor, which is same-origin and so cannot be
          taken out by a CDN outage. -->
-    <script defer src="map.js?v=2"></script>
-    <script defer src="script.js?v=12"></script>
+    <script defer src="map.js?v=eea8a724"></script>
+    <script defer src="game.js?v=964873b2"></script>
+    <script defer src="script.js?v=43b5ceb4"></script>
   </body>
 </html>

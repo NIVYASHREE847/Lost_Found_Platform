@@ -55,6 +55,43 @@
     { featureType: 'water', elementType: 'labels.text.fill', stylers: [{ color: '#4ecdc4' }] }
   ];
 
+  /* A pixel pin, in the colours of the LOST and FOUND tags and with their first
+     letter, as colour alone does not tell everyone which is which. */
+  const PINS = {
+    LOST: ['#cc2f3d', 'M9 5h3v8h5v3H9z'],
+    FOUND: ['#1b7549', 'M9 5h8v3h-5v2h4v3h-4v3H9z'],
+    PICKED: ['#3b42b8', 'M10 7h6v7h-6z']
+  };
+  const PIN_WIDTH = 26;
+  const PIN_HEIGHT = 34;
+
+  function pinImage(kind) {
+    const [colour, mark] = PINS[kind] || PINS.PICKED;
+    return (
+      'data:image/svg+xml,' +
+      encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="34" shape-rendering="crispEdges">' +
+          '<path fill="#2a1f45" d="M4 0h18v2h2v2h2v14h-2v4h-4v4h-3v5h-2v3h-4v-3H9v-5H6v-4H2v-4H0V4h2V2h2z"/>' +
+          `<path fill="${colour}" d="M4 2h18v2h2v14h-2v2h-4v4h-3v5h-4v-5H8v-4H4v-2H2V4h2z"/>` +
+          `<path fill="#fff" d="${mark}"/></svg>`
+      )
+    );
+  }
+
+  const leafletIcon = (kind) =>
+    L.icon({
+      iconUrl: pinImage(kind),
+      iconSize: [PIN_WIDTH, PIN_HEIGHT],
+      iconAnchor: [PIN_WIDTH / 2, PIN_HEIGHT],
+      popupAnchor: [0, -PIN_HEIGHT]
+    });
+
+  const googleIcon = (kind) => ({
+    url: pinImage(kind),
+    scaledSize: new google.maps.Size(PIN_WIDTH, PIN_HEIGHT),
+    anchor: new google.maps.Point(PIN_WIDTH / 2, PIN_HEIGHT)
+  });
+
   /* ------------------------------------------------------ 2. asset loading */
 
   const injected = new Map();
@@ -217,7 +254,7 @@
       setPin(lat, lng) {
         const at = position(lat, lng);
         if (pin) pin.setPosition(at);
-        else pin = new google.maps.Marker({ position: at, map });
+        else pin = new google.maps.Marker({ position: at, map, icon: googleIcon('PICKED') });
       },
 
       clearPin() {
@@ -235,6 +272,7 @@
           const marker = new google.maps.Marker({
             position: position(item.latitude, item.longitude),
             map,
+            icon: googleIcon(item.type),
             title: item.item_name
           });
           marker.addListener('click', () => {
@@ -315,7 +353,7 @@
       setPin(lat, lng) {
         const at = L.latLng(Number(lat), Number(lng));
         if (pin) pin.setLatLng(at);
-        else pin = L.marker(at).addTo(map);
+        else pin = L.marker(at, { icon: leafletIcon('PICKED') }).addTo(map);
       },
 
       clearPin() {
@@ -329,7 +367,10 @@
         markers = [];
         items.forEach((item) => {
           markers.push(
-            L.marker([Number(item.latitude), Number(item.longitude)])
+            L.marker([Number(item.latitude), Number(item.longitude)], {
+              icon: leafletIcon(item.type),
+              alt: item.item_name
+            })
               .addTo(map)
               .bindPopup(popupFor(item))
           );
