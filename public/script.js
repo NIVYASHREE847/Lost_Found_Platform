@@ -466,7 +466,7 @@
     while (!moreObserver && waitingItems.length);
   }
 
-  function applyFilter() {
+  function applyFilter(fitMap = true) {
     const q = searchInput.value.toLowerCase().trim();
 
     visibleItems = allItems.filter((item) => {
@@ -478,7 +478,7 @@
     });
 
     renderItems(visibleItems);
-    if (isMapView) populateMap(visibleItems);
+    if (isMapView) populateMap(visibleItems, fitMap);
   }
 
   function resetFilters() {
@@ -508,7 +508,7 @@
   let filterTimer;
   searchInput.addEventListener('input', () => {
     clearTimeout(filterTimer);
-    filterTimer = setTimeout(applyFilter, 120);
+    filterTimer = setTimeout(() => applyFilter(), 120);
   });
 
   const feedSection = $('feed');
@@ -556,6 +556,7 @@
   document.addEventListener('keydown', (e) => {
     if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.closest('input, textarea') || itemModal.classList.contains('is-open')) return;
+    if (cameraDialog.open) return;
     e.preventDefault();
     goToFeed(true);
   });
@@ -564,6 +565,7 @@
   const MAX_ITEMS = 5000;
   let feedRun = 0;
   let feedFailed = false;
+  let feedLoading = false;
 
   /** Search and shared links look only at what is loaded, so load everything. */
   async function fetchOlderItems(run) {
@@ -580,6 +582,8 @@
   async function fetchItems() {
     const run = ++feedRun;
     feedFailed = false;
+    feedLoading = true;
+    sayMapStatus();
     showSkeletons();
     try {
       const giveUpAt = Date.now() + WAKE_LIMIT_MS;
@@ -605,11 +609,12 @@
 
       if (run !== feedRun) return; // a newer load has taken over
       allItems = data;
-      applyFilter();
+      liveSince = Date.now();
+      applyFilter(locationWatch === null);
       if (data.length >= FEED_PAGE) {
         await fetchOlderItems(run).catch((err) => console.error('Older items missing:', err));
         if (run !== feedRun) return;
-        applyFilter();
+        applyFilter(locationWatch === null);
       }
       openFromHash();
     } catch (err) {
@@ -629,6 +634,11 @@
         )
       );
       feedFailed = true;
+    } finally {
+      if (run === feedRun) {
+        feedLoading = false;
+        sayMapStatus();
+      }
     }
   }
 
@@ -644,6 +654,7 @@
   // self-hosted Leaflet/OpenStreetMap build otherwise. Nothing in this file
   // touches google.maps or L directly.
   const FALLBACK_NOTE = ' Showing the standard map instead.';
+  const LIVE_EVERY_MS = 30000;
   let itemsMapPromise = null;
 
   function ensureItemsMap() {
@@ -695,24 +706,166 @@
     return wrap;
   }
 
-  async function populateMap(items) {
+  const hasPin = (item) => item.latitude != null && item.longitude != null;
+  let pinsShown = 0;
+
+  async function populateMap(items, fit) {
     const map = await ensureItemsMap();
     if (!map) return;
 
-    const located = items.filter((item) => item.latitude != null && item.longitude != null);
+    const located = items.filter(hasPin);
     map.setMarkers(located, popupFor);
-    map.fitMarkers();
+    // The first pins are shown even when they arrive by themselves: until then
+    // the map was only a guess at the right part of the world.
+    if (fit || (!pinsShown && locationWatch === null)) map.fitMarkers();
+    pinsShown = located.length;
+    sayMapStatus();
   }
+
+  const liveBadge = $('live-badge');
+  const mapStatus = $('map-status');
+  let liveSince = 0; // when the board was last loaded, 0 if the last try failed
+  let liveTimer = null;
+
+  /** What the map shows, and whether it is up to date. */
+  function sayMapStatus() {
+    const pins = visibleItems.filter(hasPin).length;
+    const rest = visibleItems.length - pins;
+    let text = pins ? `${pins} ${pins === 1 ? 'item' : 'items'} on the map.` : 'No item has a pin.';
+    if (rest) text += ` ${rest} without a pin: see Grid view.`;
+    if (!visibleItems.length) text = allItems.length ? 'Nothing matches.' : 'No open items yet.';
+    if (feedLoading) text = 'Loading items…';
+    if (feedFailed) text = 'We cannot load the items. Trying again by itself.';
+
+    const live = !feedLoading && !feedFailed && liveSince > 0;
+    liveBadge.classList.toggle('is-live', live);
+    liveBadge.textContent = live || feedLoading ? 'Live' : 'Not live';
+    if (mapStatus.textContent !== text) mapStatus.textContent = text;
+  }
+
+  /** Loads what is new without touching what the visitor is looking at. */
+  async function refreshItems() {
+    const run = feedRun;
+    const response = await request('/api/items', {}, 20000);
+    if (!response.ok) throw new Error('Feed responded ' + response.status);
+    const newest = await response.json();
+    if (!Array.isArray(newest)) throw new Error('Unexpected feed shape');
+    if (run !== feedRun) return; // a full load has taken over
+
+    // Items older than a full page were loaded before and stay as they are.
+    let items = newest;
+    if (newest.length >= FEED_PAGE) {
+      const oldest = newest.at(-1).id;
+      const from = allItems.findIndex((item) => item.id === oldest);
+      if (from < 0) {
+        await fetchItems(); // too much is new to join the two
+        return;
+      }
+      items = newest.concat(allItems.slice(from + 1));
+    }
+    const ids = (list) => list.map((item) => item.id).join();
+    if (ids(items) === ids(allItems)) return;
+    allItems = items;
+    applyFilter(false);
+  }
+
+  let refreshing = false;
+
+  async function keepLive() {
+    if (document.hidden || feedLoading || refreshing) return;
+    if (feedFailed) {
+      await fetchItems();
+      return;
+    }
+    refreshing = true;
+    try {
+      await refreshItems();
+      liveSince = Date.now();
+    } catch (err) {
+      console.log('Map not refreshed:', err.message);
+      liveSince = 0;
+    }
+    refreshing = false;
+    sayMapStatus();
+  }
+
+  function setLive(on) {
+    clearInterval(liveTimer);
+    liveTimer = on ? setInterval(keepLive, LIVE_EVERY_MS) : null;
+    if (on) keepLive();
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (isMapView && !document.hidden && Date.now() - liveSince > LIVE_EVERY_MS) keepLive();
+  });
+
+  /* Where the visitor is. Asked for only when a button is pressed: a question
+     on page load comes before there is a reason to say yes, and one "no" is
+     remembered for good. */
+  const LOCATION_TROUBLE = {
+    1: 'Location is blocked for this site. Allow it in your browser and try again.',
+    2: 'Your device could not find its location. Turn on location and try again.',
+    3: 'Finding your location took too long. Please try again.'
+  };
+  const locationTrouble = (err) => LOCATION_TROUBLE[err.code] || LOCATION_TROUBLE[2];
+  // A laptop often knows only the district. Zooming in further would pretend more.
+  const zoomFor = (accuracy) => (accuracy > 5000 ? 10 : accuracy > 500 ? 13 : 16);
+
+  const showMeBtn = $('show-me');
+  let locationWatch = null;
+
+  function stopShowingMe() {
+    if (locationWatch === null) return;
+    navigator.geolocation.clearWatch(locationWatch);
+    locationWatch = null;
+    showMeBtn.setAttribute('aria-pressed', 'false');
+    ensureItemsMap().then((map) => map?.hideMe());
+  }
+
+  async function startShowingMe() {
+    const map = await ensureItemsMap();
+    if (!map || !isMapView || locationWatch !== null) return;
+    let found = false;
+    showMeBtn.setAttribute('aria-pressed', 'true');
+    const watch = navigator.geolocation.watchPosition(
+      ({ coords }) => {
+        if (watch !== locationWatch) return;
+        map.showMe(coords.latitude, coords.longitude, coords.accuracy);
+        if (!found) map.setView(coords.latitude, coords.longitude, zoomFor(coords.accuracy));
+        found = true;
+      },
+      (err) => {
+        console.log('Geolocation unavailable:', err.message);
+        // Once found, a gap in the signal is no reason to give up.
+        if (watch !== locationWatch || (found && err.code !== 1)) return;
+        stopShowingMe();
+        toast(locationTrouble(err), 'error');
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 10000 }
+    );
+    locationWatch = watch;
+  }
+
+  showMeBtn.hidden = !navigator.geolocation;
+  showMeBtn.addEventListener('click', () => {
+    if (locationWatch === null) startShowingMe();
+    else stopShowingMe();
+  });
 
   toggleViewBtn.addEventListener('click', async () => {
     isMapView = !isMapView;
     itemsGrid.hidden = isMapView;
     itemsMapEl.hidden = !isMapView;
+    $('map-bar').hidden = !isMapView;
+    setLive(isMapView);
     toggleViewBtn.setAttribute('aria-pressed', String(isMapView));
     toggleViewLabel.textContent = isMapView ? 'Grid view' : 'Map view';
     toggleViewBtn.querySelector('use').setAttribute('href', isMapView ? '#i-grid' : '#i-map');
 
-    if (!isMapView) return;
+    if (!isMapView) {
+      stopShowingMe();
+      return;
+    }
 
     itemsMapEl.classList.add('is-loading');
     const map = await ensureItemsMap();
@@ -727,14 +880,18 @@
     // it only after the reveal has been painted.
     requestAnimationFrame(() => {
       map.refresh();
-      populateMap(visibleItems);
+      populateMap(visibleItems, locationWatch === null);
     });
   });
 
   /* ---------------------------------------------------- 6. location picker */
 
   const pickerEl = $('map-picker');
+  const pinHint = $('pin-hint');
+  const PIN_HINT = pinHint.textContent;
+  const EXACT_ZOOM = 14; // from here on a tap marks a street, not a town
   let pickerMap = null;
+  let pinChoice = 0; // counts the visitor's own changes to the pin
 
   function setPin(lat, lng) {
     // Writing to a hidden input fires no event, so the form cannot tell that
@@ -749,10 +906,12 @@
   // Also needed after posting: form.reset() leaves hidden inputs as they are,
   // and the next report would be published at the place of the previous one.
   function clearPin() {
+    pinChoice++;
     reportKey = null;
     $('latitude').value = '';
     $('longitude').value = '';
     if (pickerMap) pickerMap.clearPin();
+    pinHint.textContent = PIN_HINT;
     removePinBtn.hidden = true;
   }
 
@@ -777,48 +936,86 @@
       pickerMap = await window.InocrealMap.create(pickerEl, {
         onFallback: (reason) => toast(reason + FALLBACK_NOTE, 'error')
       });
-      pickerMap.onClick(setPin);
+      pickerMap.onClick((lat, lng) => {
+        pinChoice++;
+        setPin(lat, lng);
+        const zoom = pickerMap.zoom();
+        if (zoom >= EXACT_ZOOM) {
+          pinHint.textContent = 'Pin set.';
+          return;
+        }
+        pickerMap.setView(lat, lng, Math.min(zoom + 4, EXACT_ZOOM));
+        pinHint.textContent = 'Pin set. Tap again to put it on the exact place.';
+      });
+      if ($('latitude').value) pickerMap.setPin($('latitude').value, $('longitude').value);
     } catch (err) {
       // A pin is optional - the typed location is the required field - so the
       // form stays usable and says so rather than leaving an empty grey box.
       console.error('Location picker failed to load:', err);
       const note = document.createElement('p');
       note.className = 'map-fallback';
-      note.textContent = 'The map could not load. The location you typed above is enough.';
+      note.textContent = 'The map could not load. The location you typed above is enough. ';
+      const again = document.createElement('button');
+      again.type = 'button';
+      again.className = 'btn btn--secondary btn--sm';
+      again.textContent = 'Load the map again';
+      again.addEventListener('click', () => {
+        pickerEl.replaceChildren();
+        pickerPromise = null;
+        ensurePicker();
+      });
+      note.append(again);
       pickerEl.replaceChildren(note);
-      locateBtn.hidden = true;
     } finally {
       pickerEl.classList.remove('is-loading');
     }
   }
 
-  // Geolocation runs only on an explicit click. Prompting on load asked for
-  // permission before the user had a reason to grant it, and one dismissal
-  // opts them out for good.
-  const locateBtn = $('use-my-location');
-  if (!navigator.geolocation) {
-    locateBtn.hidden = true;
-  } else {
-    locateBtn.addEventListener('click', async () => {
-      locateBtn.disabled = true;
-      await ensurePicker();
-      navigator.geolocation.getCurrentPosition(
-        ({ coords }) => {
-          if (pickerMap) {
-            pickerMap.setView(coords.latitude, coords.longitude, 15);
-            setPin(coords.latitude, coords.longitude);
-          }
-          locateBtn.disabled = false;
-        },
-        (err) => {
-          console.log('Geolocation unavailable:', err.message);
-          toast('Could not get your location. Tap the map instead.', 'error');
-          locateBtn.disabled = false;
-        },
-        { timeout: 8000, enableHighAccuracy: false }
-      );
+  const position = (options) =>
+    new Promise((resolve, reject) =>
+      navigator.geolocation.getCurrentPosition(({ coords }) => resolve(coords), reject, options)
+    );
+
+  /**
+   * Precise if possible. Indoors that often fails, and a rough answer still
+   * helps. Never a remembered position: the pin says where the visitor is now.
+   */
+  const whereAmI = () =>
+    position({ enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }).catch((err) => {
+      if (err.code === 1) throw err;
+      return position({ enableHighAccuracy: false, timeout: 10000, maximumAge: 0 });
     });
-  }
+
+  const PIN_ACCURACY_M = 1000; // a rougher position is an area, not a place
+  const locateBtn = $('use-my-location');
+  locateBtn.hidden = !navigator.geolocation;
+  locateBtn.addEventListener('click', async () => {
+    locateBtn.disabled = true;
+    ensurePicker();
+    const choice = pinChoice;
+    try {
+      const { latitude, longitude, accuracy } = await whereAmI();
+      await ensurePicker();
+      if (choice !== pinChoice) return; // the map was tapped while this took its time
+      if (accuracy > PIN_ACCURACY_M && $('latitude').value) {
+        pinHint.textContent = 'Your device knows only your area. The pin stays where it was.';
+        return;
+      }
+      pickerMap?.setView(latitude, longitude, zoomFor(accuracy));
+      if (accuracy <= PIN_ACCURACY_M) {
+        setPin(latitude, longitude);
+        // People often report from home, and the pin is public.
+        pinHint.textContent = `Pin set where you are now, to within ${Math.max(5, Math.round(accuracy))} m. Everyone will see it. Tap the map to move it.`;
+      } else {
+        pinHint.textContent = 'Your device knows only your area. Tap the exact place on the map.';
+      }
+    } catch (err) {
+      console.log('Geolocation unavailable:', err.message);
+      toast(locationTrouble(err) + ' Or tap the map.', 'error');
+    } finally {
+      locateBtn.disabled = false;
+    }
+  });
 
   /* --------------------------------------------------------- 7. file input */
 
@@ -826,14 +1023,21 @@
   const fileDrop = $('file-drop');
   const fileName = $('file-name');
   const filePreview = $('file-preview');
+  const takeBtn = $('take-photo');
+  const takeLabel = takeBtn.lastChild; // the words after the picture
+  const cameraDialog = $('camera');
   const MAX_BYTES = 4 * 1024 * 1024;
 
   const SHRINK_ABOVE = 1024 * 1024;
   const MAX_SIDE = 1600; // the server keeps no more than this either
+  const ACCEPTED = fileInput.accept.split(',');
 
-  /** Phone photos are often larger than the server accepts, so scale them down. */
+  /**
+   * Phone photos are often larger than the server accepts, so scale them down.
+   * A format it does not accept becomes a JPEG, if this browser can read it.
+   */
   async function shrinkPhoto(file) {
-    if (file.size <= SHRINK_ABOVE) return file;
+    if (file.size <= SHRINK_ABOVE && ACCEPTED.includes(file.type)) return file;
     const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
     const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
     const canvas = document.createElement('canvas');
@@ -845,7 +1049,7 @@
     context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
     bitmap.close();
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
-    if (!blob || blob.size >= file.size) return file;
+    if (!blob || (blob.size >= file.size && ACCEPTED.includes(file.type))) return file;
     return new File([blob], file.name.replace(/\.[^.]*$/, '') + '.jpg', { type: 'image/jpeg' });
   }
 
@@ -855,7 +1059,8 @@
     if (photoUrl) URL.revokeObjectURL(photoUrl);
     photoUrl = file ? URL.createObjectURL(file) : '';
     fileDrop.classList.toggle('has-file', Boolean(file));
-    fileName.textContent = file ? file.name : 'Tap to take or choose a photo';
+    fileName.textContent = file ? file.name : 'Add a photo';
+    takeLabel.data = file ? 'Take another' : 'Take photo';
     if (file) filePreview.src = photoUrl;
     else filePreview.removeAttribute('src');
     showProgress();
@@ -863,46 +1068,200 @@
 
   let photoJob = 0;
   let photoReady = Promise.resolve(); // posting waits for this
+  let preparing = false;
+  let photo = null; // the one that will be sent
 
-  async function preparePhoto() {
-    const job = ++photoJob;
-    let file = fileInput.files[0];
-    if (!file) {
-      showPhoto(null);
-      return;
-    }
-
+  /** Whether the browser can show the file, whatever its name says it is. */
+  async function opens(file) {
+    const img = document.createElement('img');
+    img.src = URL.createObjectURL(file);
     try {
-      const smaller = await shrinkPhoto(file);
-      if (job !== photoJob) return; // another photo was chosen meanwhile
-      if (smaller !== file) {
-        const list = new DataTransfer();
-        list.items.add(smaller);
-        fileInput.files = list.files;
-        file = smaller;
-      }
+      await img.decode();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      URL.revokeObjectURL(img.src);
+    }
+  }
+
+  async function preparePhoto(original) {
+    const job = ++photoJob;
+    let file = original;
+    preparing = true;
+    fileName.textContent = 'Preparing the photo…'; // takes seconds on a slow phone
+    try {
+      file = await shrinkPhoto(original);
     } catch (err) {
       // Not fatal: the photo may still be small enough as it is.
       console.log('Photo not scaled down:', err.message);
-      if (job !== photoJob) return;
     }
 
     // Checked here as well as server-side so the person finds out before
     // waiting through an upload that is going to be rejected anyway.
-    if (file.size > MAX_BYTES) {
-      fileInput.value = '';
-      showPhoto(null);
-      markInvalid(fileInput, 'That photo is over 4 MB. Please choose a smaller one.');
-      toast('That photo is too large (max 4 MB).', 'error');
-      return;
+    let problem = '';
+    if (!ACCEPTED.includes(file.type) || (file === original && !(await opens(file)))) {
+      problem = 'We cannot use that file. Please choose a JPEG, PNG or WebP photo.';
+    } else if (file.size > MAX_BYTES) {
+      problem = 'That photo is over 4 MB. Please choose a smaller one.';
     }
+    if (job !== photoJob) return; // another photo was chosen meanwhile
 
-    clearInvalid(fileInput);
-    showPhoto(file);
+    preparing = false;
+    if (!problem) photo = file;
+    showPhoto(photo); // after a problem still the one chosen before, if any
+    if (problem) toast(problem, 'error');
+    if (photo) clearInvalid(fileInput);
+    else markInvalid(fileInput, problem);
   }
 
-  fileInput.addEventListener('change', () => {
-    photoReady = preparePhoto();
+  function usePhoto(file) {
+    reportKey = null; // no longer the submission it was
+    photoReady = preparePhoto(file);
+  }
+
+  /**
+   * Takes the photo out of a file field. The field is emptied, or choosing the
+   * same photo again would be no change. Closing the file window without a choice
+   * leaves the photo as it is.
+   */
+  function takeFrom(field) {
+    const [file] = field.files;
+    field.value = '';
+    if (file) usePhoto(file);
+  }
+
+  fileInput.addEventListener('change', () => takeFrom(fileInput));
+
+  // A phone opens its camera app for a field marked "capture". Other browsers
+  // do not know that mark and would open a file window, so they get a camera
+  // on the page.
+  const phoneCamera = $('phone-camera');
+  const hasCameraApp = 'capture' in phoneCamera;
+
+  phoneCamera.addEventListener('change', () => takeFrom(phoneCamera));
+
+  const browse = () => fileInput.click();
+  takeBtn.hidden = !hasCameraApp && !navigator.mediaDevices?.getUserMedia;
+  takeBtn.addEventListener('click', () => {
+    if (hasCameraApp) phoneCamera.click();
+    else openCamera();
+  });
+  $('browse-photo').addEventListener('click', browse);
+  $('photo-actions').hidden = false;
+
+  /* The camera on the page. */
+  const cameraView = $('camera-view');
+  const cameraStatus = $('camera-status');
+  const shootBtn = $('camera-shoot');
+  const switchBtn = $('camera-switch');
+  const CAMERA_TROUBLE = {
+    NotAllowedError:
+      'The camera is blocked. Allow it for this site in your browser, then try again. Or browse for a photo.',
+    NotFoundError: 'No camera found. Please browse for a photo instead.',
+    NotReadableError: 'Another program is using the camera. Close it and try again.'
+  };
+  let cameraStream = null;
+  let cameraRun = 0; // what a camera that starts too late is recognised by
+
+  function stopCamera() {
+    cameraRun++;
+    cameraStream?.getTracks().forEach((track) => track.stop());
+    cameraStream = null;
+    cameraView.srcObject = null;
+    shootBtn.disabled = true;
+  }
+
+  async function startCamera(deviceId) {
+    stopCamera();
+    const run = cameraRun;
+    cameraStatus.textContent = 'Starting the camera. Your browser may ask you to allow it.';
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: {
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+          ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'environment' })
+        }
+      });
+      if (run !== cameraRun) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      cameraStream = stream;
+      stream.getVideoTracks()[0].addEventListener('ended', () => {
+        if (run !== cameraRun) return;
+        stopCamera();
+        cameraStatus.textContent = 'The camera stopped. Close this window and try again.';
+      });
+      cameraView.srcObject = stream;
+      await cameraView.play();
+      if (run !== cameraRun) return;
+      shootBtn.disabled = false;
+      // Unless the visitor has moved on to another button.
+      if (document.activeElement === cameraDialog) shootBtn.focus();
+      cameraStatus.textContent = 'Hold the item in front of the camera.';
+      switchBtn.hidden = (await cameras()).length < 2;
+    } catch (err) {
+      if (run !== cameraRun) return;
+      console.log('Camera unavailable:', err.name, err.message);
+      stopCamera();
+      cameraStatus.textContent =
+        CAMERA_TROUBLE[err.name] || 'The camera did not start. Please browse for a photo instead.';
+    }
+  }
+
+  const cameras = async () =>
+    (await navigator.mediaDevices.enumerateDevices()).filter(({ kind }) => kind === 'videoinput');
+
+  function openCamera() {
+    switchBtn.hidden = true;
+    cameraDialog.showModal();
+    cameraDialog.focus();
+    startCamera();
+  }
+
+  // The camera first: a tab in the background may get the "close" event late.
+  function closeCamera() {
+    stopCamera();
+    cameraDialog.close();
+  }
+
+  shootBtn.addEventListener('click', async () => {
+    const run = cameraRun;
+    const canvas = document.createElement('canvas');
+    canvas.width = cameraView.videoWidth;
+    canvas.height = cameraView.videoHeight;
+    canvas.getContext('2d').drawImage(cameraView, 0, 0);
+    shootBtn.disabled = true;
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+    if (run !== cameraRun) return; // closed meanwhile
+    if (!blob) {
+      shootBtn.disabled = false;
+      cameraStatus.textContent = 'That did not work. Please try again.';
+      return;
+    }
+    closeCamera();
+    usePhoto(new File([blob], 'photo.jpg', { type: 'image/jpeg' }));
+  });
+
+  switchBtn.addEventListener('click', async () => {
+    const current = cameraStream?.getVideoTracks()[0].getSettings().deviceId;
+    const all = await cameras();
+    const next = all[(all.findIndex((c) => c.deviceId === current) + 1) % all.length];
+    if (cameraDialog.open) startCamera(next?.deviceId);
+  });
+
+  $('camera-browse').addEventListener('click', () => {
+    closeCamera();
+    browse();
+  });
+  $('camera-close').addEventListener('click', closeCamera);
+  cameraDialog.addEventListener('close', stopCamera); // the Escape key
+  // Nobody expects the camera to stay on behind another tab.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && cameraDialog.open) closeCamera();
   });
 
   /* ------------------------------------------------------- 8. report form */
@@ -929,7 +1288,7 @@
      show how far the reporter has come. */
   const REQUIRED = [
     [$('item_name'), (v) => v.trim().length >= 2, 'Please give the item a short name.'],
-    [fileInput, () => fileInput.files.length > 0, 'A photo is required.'],
+    [fileInput, () => Boolean(photo) || preparing, 'A photo is required.'],
     [$('location'), (v) => v.trim().length >= 2, 'Please say roughly where it was.'],
     [
       $('date_found_lost'),
@@ -1176,7 +1535,7 @@
 
     try {
       await photoReady;
-      if (!fileInput.files.length) {
+      if (!photo) {
         setStatus(reportStatus, 'Please choose another photo.', 'error');
         return;
       }
@@ -1187,6 +1546,7 @@
       setStatus(reportStatus, 'Posting…', 'pending');
       reportKey = reportKey || newRequestKey();
       const body = new FormData(reportForm);
+      body.set('image', photo);
       body.set('request_key', reportKey);
       if (proof) {
         body.set('email_proof', proof);
@@ -1210,6 +1570,7 @@
       skippedEmail = null;
       hideCodeField();
       reportForm.reset();
+      photo = null;
       showPhoto(null);
       clearPin();
 

@@ -62,6 +62,25 @@ test('map tiles are requested with a referrer, as OpenStreetMap requires', () =>
   assert.match(read('map.js'), /tileLayer\(OSM_TILES, \{[^}]*referrerPolicy: 'origin'/);
 });
 
+test('the server lets the page load pictures from the map server it uses', async () => {
+  const { origin } = new URL(/OSM_TILES = '([^']+)'/.exec(read('map.js'))[1]);
+  const { app } = require('./helpers').makeApp();
+  const { headers } = await require('supertest')(app).get('/api/config');
+  const images = /img-src ([^;]+)/.exec(headers['content-security-policy'])[1].split(' ');
+  assert.ok(images.includes(origin), origin + ' is blocked by the security policy');
+});
+
+test('the report form offers the camera as well as files, and sends one photo', () => {
+  const html = read('index.html');
+  assert.match(html, /id="take-photo"/);
+  assert.match(html, /id="browse-photo"/);
+  // Without a name the camera's own field is not part of the report.
+  const [camera] = /<input[^>]*id="phone-camera"[^>]*>/.exec(html);
+  assert.match(camera, /capture="environment"/);
+  assert.doesNotMatch(camera, /name=/);
+  assert.equal(html.match(/name="image"/g).length, 1);
+});
+
 test('the report form asks for no email unless its script confirms the address', () => {
   assert.match(read('index.html'), /<input type="hidden" name="without_email" value="1"/);
   assert.match(read('script.js'), /body\.delete\('without_email'\)/);

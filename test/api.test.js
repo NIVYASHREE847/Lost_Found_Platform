@@ -56,10 +56,31 @@ test('the front-end config names a map provider and never leaks a server key', a
   assert.equal(res.body.maps_provider, 'osm');
   assert.equal(res.body.maps_api_key, '');
   // Only map fields belong in this response.
-  assert.deepEqual(Object.keys(res.body).sort(), ['maps_api_key', 'maps_map_id', 'maps_provider']);
+  assert.deepEqual(Object.keys(res.body).sort(), [
+    'maps_api_key',
+    'maps_map_id',
+    'maps_provider',
+    'maps_region'
+  ]);
 
   if (previous === undefined) delete process.env.GOOGLE_MAPS_API_KEY;
   else process.env.GOOGLE_MAPS_API_KEY = previous;
+});
+
+test('a map opens on the region of the visitor, and no shared cache keeps it', async () => {
+  const { app } = makeApp();
+  const regionFor = async (headers) => {
+    const res = await request(app).get('/api/config').set(headers).expect(200);
+    assert.match(res.headers['cache-control'], /^private/);
+    return res.body.maps_region;
+  };
+
+  // Whole degrees: enough for a first view, and not a place.
+  const chennai = { 'x-vercel-ip-latitude': '13.0843', 'x-vercel-ip-longitude': '80.2705' };
+  assert.deepEqual(await regionFor(chennai), { lat: 13, lng: 80 });
+  assert.equal(await regionFor({}), null);
+  assert.equal(await regionFor({ ...chennai, 'x-vercel-ip-latitude': 'unknown' }), null);
+  assert.equal(await regionFor({ ...chennai, 'x-vercel-ip-longitude': '999' }), null);
 });
 
 test('a configured maps key switches the provider to google', async () => {

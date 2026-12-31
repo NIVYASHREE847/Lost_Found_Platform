@@ -20,13 +20,17 @@
 (() => {
   'use strict';
 
-  const OSM_TILES = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+  const OSM_TILES = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
   const OSM_ATTR =
     '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
   const LEAFLET_BASE = 'vendor/leaflet/';
-  const DEFAULT_CENTER = { lat: 20, lng: 0 };
-  const DEFAULT_ZOOM = 2;
+  // Where a map opens when the server cannot tell the visitor's region: India,
+  // close enough for place names to show. A view of the whole world has none.
+  const DEFAULT_CENTER = { lat: 21, lng: 79 };
+  const REGION_ZOOM = 5;
   const LOAD_TIMEOUT = 12000;
+  const CONFIG_TIMEOUT = 5000;
+  const TILES_QUIET_TRIES = 3; // before the map says that something is missing
 
   /* ------------------------------------------------------------- 1. theme */
 
@@ -62,6 +66,8 @@
     FOUND: ['#1b7549', 'M9 5h8v3h-5v2h4v3h-4v3H9z'],
     PICKED: ['#3b42b8', 'M10 7h6v7h-6z']
   };
+  const ME_COLOUR = '#2f7bff';
+  const ME_LABEL = 'You are here';
   const PIN_WIDTH = 26;
   const PIN_HEIGHT = 34;
 
@@ -96,6 +102,9 @@
 
   const injected = new Map();
 
+  // A failed download is forgotten, so that the next attempt asks again.
+  // Remembering it left the map broken until the page was reloaded. A slow one
+  // is kept: the next attempt then waits for the rest of it.
   function loadScript(src) {
     if (injected.has(src)) return injected.get(src);
     const p = new Promise((resolve, reject) => {
@@ -103,7 +112,11 @@
       el.src = src;
       el.async = true;
       el.onload = () => resolve();
-      el.onerror = () => reject(new Error('Could not load ' + src));
+      el.onerror = () => {
+        injected.delete(src);
+        el.remove();
+        reject(new Error('Could not load ' + src));
+      };
       document.head.appendChild(el);
     });
     injected.set(src, p);
@@ -112,14 +125,16 @@
 
   function loadStyle(href) {
     if (injected.has(href)) return injected.get(href);
-    const p = new Promise((resolve) => {
+    const p = new Promise((resolve, reject) => {
       const el = document.createElement('link');
       el.rel = 'stylesheet';
       el.href = href;
-      // A missing stylesheet degrades the map's chrome but must not stop it
-      // from rendering, so this resolves either way.
-      el.onload = resolve;
-      el.onerror = resolve;
+      el.onload = () => resolve();
+      el.onerror = () => {
+        injected.delete(href);
+        el.remove();
+        reject(new Error('Could not load ' + href));
+      };
       document.head.appendChild(el);
     });
     injected.set(href, p);
@@ -168,9 +183,11 @@
   }
 
   async function loadLeaflet() {
-    if (window.L) return;
-    loadStyle(LEAFLET_BASE + 'leaflet.css');
-    await withTimeout(loadScript(LEAFLET_BASE + 'leaflet.js'), LOAD_TIMEOUT, 'Leaflet');
+    // Without its stylesheet the pictures of the map lie all over the page, so
+    // that counts as failed too.
+    const parts = [loadStyle(LEAFLET_BASE + 'leaflet.css')];
+    if (!window.L) parts.push(loadScript(LEAFLET_BASE + 'leaflet.js'));
+    await withTimeout(Promise.all(parts), LOAD_TIMEOUT, 'Leaflet');
     if (!window.L) throw new Error('Leaflet unavailable');
   }
 
@@ -178,10 +195,11 @@
 
   let provider = null;
   let bootstrap = null;
+  let region = DEFAULT_CENTER;
 
   async function readConfig() {
     try {
-      const response = await fetch('/api/config');
+      const response = await fetch('/api/config', { signal: AbortSignal.timeout(CONFIG_TIMEOUT) });
       if (!response.ok) return {};
       return await response.json();
     } catch {
@@ -197,6 +215,7 @@
     bootstrap = (async () => {
       const config = await readConfig();
       const key = typeof config.maps_api_key === 'string' ? config.maps_api_key.trim() : '';
+      if (config.maps_region) region = config.maps_region;
 
       if (key) {
         try {
@@ -211,17 +230,20 @@
       await loadLeaflet();
       provider = 'osm';
       return provider;
-    })();
+    })().catch((err) => {
+      bootstrap = null;
+      throw err;
+    });
 
     return bootstrap;
   }
 
   /* ------------------------------------------------- 5. the Google handle */
 
-  function googleMap(el, options) {
+  function googleMap(el) {
     const map = new google.maps.Map(el, {
-      center: options.center || DEFAULT_CENTER,
-      zoom: options.zoom || DEFAULT_ZOOM,
+      center: region,
+      zoom: REGION_ZOOM,
       mapTypeControl: false,
       streetViewControl: false,
       fullscreenControl: false,
@@ -235,6 +257,7 @@
     const info = new google.maps.InfoWindow();
     let markers = [];
     let pin = null;
+    let me = null;
 
     const position = (lat, lng) => ({ lat: Number(lat), lng: Number(lng) });
 
@@ -251,6 +274,46 @@
         if (zoom) map.setZoom(zoom);
       },
 
+      zoom: () => map.getZoom(),
+
+      showMe(lat, lng, accuracy) {
+        const at = position(lat, lng);
+        if (!me) {
+          me = {
+            circle: new google.maps.Circle({
+              map,
+              clickable: false,
+              fillColor: ME_COLOUR,
+              fillOpacity: 0.15,
+              strokeColor: ME_COLOUR,
+              strokeWeight: 1
+            }),
+            dot: new google.maps.Marker({
+              map,
+              title: ME_LABEL,
+              icon: {
+                path: google.maps.SymbolPath.CIRCLE,
+                scale: 8,
+                fillColor: ME_COLOUR,
+                fillOpacity: 1,
+                strokeColor: '#fff',
+                strokeWeight: 3
+              }
+            })
+          };
+        }
+        me.circle.setCenter(at);
+        me.circle.setRadius(accuracy);
+        me.dot.setPosition(at);
+      },
+
+      hideMe() {
+        if (!me) return;
+        me.circle.setMap(null);
+        me.dot.setMap(null);
+        me = null;
+      },
+
       setPin(lat, lng) {
         const at = position(lat, lng);
         if (pin) pin.setPosition(at);
@@ -264,9 +327,11 @@
       },
 
       setMarkers(items, popupFor) {
+        const open = info.get('itemId');
         markers.forEach((m) => m.setMap(null));
         markers = [];
         info.close();
+        info.set('itemId', null);
 
         items.forEach((item) => {
           const marker = new google.maps.Marker({
@@ -275,13 +340,16 @@
             icon: googleIcon(item.type),
             title: item.item_name
           });
-          marker.addListener('click', () => {
+          const show = () => {
             // A Node, not a string: item fields are written by strangers and
             // must never be parsed as HTML.
             info.setContent(popupFor(item));
             info.open({ anchor: marker, map });
-          });
+            info.set('itemId', item.id);
+          };
+          marker.addListener('click', show);
           markers.push(marker);
+          if (item.id === open) show();
         });
       },
 
@@ -312,6 +380,7 @@
         markers = [];
         if (pin) pin.setMap(null);
         pin = null;
+        this.hideMe();
         info.close();
         el.replaceChildren();
       }
@@ -320,23 +389,70 @@
 
   /* ------------------------------------------------ 6. the Leaflet handle */
 
-  function leafletMap(el, options) {
-    const center = options.center || DEFAULT_CENTER;
+  /**
+   * Asks again for map pictures that did not arrive, and says so when they
+   * still do not. Leaflet itself leaves a hole, so on a weak connection the map
+   * was an empty box.
+   */
+  function watchTiles(layer, el) {
+    const note = document.createElement('p');
+    note.className = 'map-note';
+    note.setAttribute('role', 'status');
+    el.append(note);
+    const tries = new WeakMap(); // by picture
+    const missing = new Set();
+
+    const sayMissing = () => {
+      note.textContent = missing.size
+        ? 'Some of the map is missing. Trying again. Please check your internet connection.'
+        : '';
+    };
+
+    layer.on('tileerror', ({ tile }) => {
+      const count = (tries.get(tile) || 0) + 1;
+      tries.set(tile, count);
+      if (count > TILES_QUIET_TRIES) {
+        missing.add(tile);
+        sayMissing();
+      }
+      // Without end, as nothing tells the page when a phone hotspot has internet
+      // again: to the browser it was connected all along.
+      setTimeout(
+        () => {
+          // Leaflet takes a picture out of the page when it is no longer needed.
+          const { src } = tile;
+          if (tile.isConnected) tile.src = src;
+        },
+        Math.min(1500 * count, 15000)
+      );
+    });
+    layer.on('tileload tileunload tileabort', ({ tile }) => {
+      if (missing.delete(tile)) sayMissing();
+    });
+  }
+
+  function leafletMap(el) {
     const map = L.map(el, { scrollWheelZoom: false }).setView(
-      [center.lat, center.lng],
-      options.zoom || DEFAULT_ZOOM
+      [region.lat, region.lng],
+      REGION_ZOOM
     );
+    // The wheel scrolls the page until the visitor clicks into the map.
+    map.on('click', () => map.scrollWheelZoom.enable());
+    map.on('mouseout', () => map.scrollWheelZoom.disable());
+
     // OpenStreetMap serves an "Access blocked" picture to pages that do not say
     // who they are, and our own header is no-referrer. This sends the origin
     // only, never the path, and only with the tiles.
-    L.tileLayer(OSM_TILES, {
+    const tiles = L.tileLayer(OSM_TILES, {
       attribution: OSM_ATTR,
       maxZoom: 19,
       referrerPolicy: 'origin'
     }).addTo(map);
+    watchTiles(tiles, el);
 
-    let markers = [];
+    let markers = new Map(); // by item id
     let pin = null;
+    let me = null;
 
     return {
       provider: 'osm',
@@ -348,6 +464,30 @@
 
       setView(lat, lng, zoom) {
         map.setView([Number(lat), Number(lng)], zoom || map.getZoom());
+      },
+
+      zoom: () => map.getZoom(),
+
+      showMe(lat, lng, accuracy) {
+        const at = L.latLng(lat, lng);
+        if (!me) {
+          const circle = L.circle(at, { color: ME_COLOUR, weight: 1, interactive: false });
+          const dot = L.circleMarker(at, {
+            radius: 8,
+            color: '#fff',
+            weight: 3,
+            fillColor: ME_COLOUR,
+            fillOpacity: 1
+          }).bindTooltip(ME_LABEL);
+          me = { circle, dot, layer: L.layerGroup([circle, dot]).addTo(map) };
+        }
+        me.circle.setLatLng(at).setRadius(accuracy);
+        me.dot.setLatLng(at);
+      },
+
+      hideMe() {
+        if (me) me.layer.remove();
+        me = null;
       },
 
       setPin(lat, lng) {
@@ -362,24 +502,30 @@
         pin = null;
       },
 
+      // Reports never change, so a marker already there is left alone. That
+      // keeps its popup open when the board is loaded again.
       setMarkers(items, popupFor) {
-        markers.forEach((m) => map.removeLayer(m));
-        markers = [];
+        const before = markers;
+        markers = new Map();
         items.forEach((item) => {
-          markers.push(
+          const marker =
+            before.get(item.id) ||
             L.marker([Number(item.latitude), Number(item.longitude)], {
               icon: leafletIcon(item.type),
               alt: item.item_name
             })
               .addTo(map)
-              .bindPopup(popupFor(item))
-          );
+              .bindPopup(popupFor(item));
+          before.delete(item.id);
+          markers.set(item.id, marker);
         });
+        before.forEach((marker) => marker.remove());
       },
 
       fitMarkers() {
-        if (!markers.length) return;
-        map.fitBounds(L.featureGroup(markers).getBounds(), { padding: [40, 40], maxZoom: 16 });
+        if (!markers.size) return;
+        const places = [...markers.values()].map((marker) => marker.getLatLng());
+        map.fitBounds(L.latLngBounds(places), { padding: [40, 40], maxZoom: 16 });
       },
 
       refresh() {
@@ -392,8 +538,9 @@
 
       destroy() {
         map.remove();
-        markers = [];
+        markers.clear();
         pin = null;
+        me = null;
       }
     };
   }
@@ -412,7 +559,7 @@
   async function create(el, options = {}) {
     await init();
 
-    const build = () => (provider === 'google' ? googleMap(el, options) : leafletMap(el, options));
+    const build = () => (provider === 'google' ? googleMap(el) : leafletMap(el));
 
     const handle = { current: build() };
     const api = {
@@ -429,6 +576,9 @@
     [
       'onClick',
       'setView',
+      'zoom',
+      'showMe',
+      'hideMe',
       'setPin',
       'clearPin',
       'setMarkers',
@@ -472,7 +622,7 @@
         loadLeaflet()
           .then(() => {
             provider = 'osm';
-            handle.current = leafletMap(el, options);
+            handle.current = leafletMap(el);
             clickHandlers.forEach((fn) => handle.current.onClick(fn));
             if (lastPin) handle.current.setPin(lastPin[0], lastPin[1]);
             if (typeof options.onFallback === 'function') options.onFallback(reason);

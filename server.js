@@ -69,7 +69,7 @@ app.use(
           'data:',
           'blob:',
           'https://res.cloudinary.com',
-          'https://*.tile.openstreetmap.org',
+          'https://tile.openstreetmap.org',
           ...GOOGLE_MAPS_ORIGINS.img
         ],
         connectSrc: ["'self'", ...GOOGLE_MAPS_ORIGINS.connect],
@@ -364,6 +364,17 @@ padding:14px 20px;cursor:pointer;box-shadow:0 -4px 0 #070a19,0 4px 0 #070a19,-4p
 /* ------------------------------------------------------------------ routes */
 
 /**
+ * Roughly where the visitor is, for the first view of a map. Vercel works it out
+ * from the IP address. Whole degrees, about 100 km, are all a first view needs.
+ */
+function regionOf(req) {
+  const [lat, lng] = ['latitude', 'longitude'].map((name) =>
+    Math.round(parseFloat(req.get('x-vercel-ip-' + name)))
+  );
+  return Math.abs(lat) <= 85 && Math.abs(lng) <= 180 ? { lat, lng } : null;
+}
+
+/**
  * Public front-end configuration.
  *
  * The Maps key here is a *browser* key. Browser keys are designed to be
@@ -377,11 +388,13 @@ app.get(
   readLimiter,
   wrap(async (req, res) => {
     const key = (process.env.GOOGLE_MAPS_API_KEY || '').trim();
-    res.set('Cache-Control', 'public, max-age=300');
+    // Differs from visitor to visitor, so no shared cache may keep it.
+    res.set('Cache-Control', 'private, max-age=300');
     res.json({
       maps_provider: key ? 'google' : 'osm',
       maps_api_key: key,
-      maps_map_id: (process.env.GOOGLE_MAPS_MAP_ID || '').trim()
+      maps_map_id: (process.env.GOOGLE_MAPS_MAP_ID || '').trim(),
+      maps_region: regionOf(req)
     });
   })
 );

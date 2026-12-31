@@ -20,7 +20,7 @@
     <link rel="preload" href="fonts/inocreal-pixel.woff" as="font" type="font/woff" crossorigin />
     <!-- The same request script.js makes, started before the script has arrived. -->
     <link rel="preload" href="/api/items" as="fetch" crossorigin />
-    <link rel="stylesheet" href="style.css?v=2807468d" />
+    <link rel="stylesheet" href="style.css?v=c261dfcd" />
 
     <script>
       // Applied before first paint so the correct theme is painted once,
@@ -62,6 +62,9 @@
             d="M3 8a2 2 0 0 1 2-2h2l1.5-2h7L17 6h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"
           />
           <circle cx="12" cy="12.5" r="3.5" />
+        </symbol>
+        <symbol id="i-folder" viewBox="0 0 24 24">
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
         </symbol>
         <symbol id="i-map" viewBox="0 0 24 24">
           <path d="m9 4 6 2 5-2v14l-5 2-6-2-5 2V6Z" />
@@ -330,6 +333,19 @@
           <div class="items-grid" id="items-grid" aria-busy="true"></div>
           <!-- Reaching it adds the next cards, see renderItems in script.js. -->
           <div id="items-more" aria-hidden="true"></div>
+          <div class="map-bar" id="map-bar" hidden>
+            <span class="live" id="live-badge">Live</span>
+            <p id="map-status" role="status"></p>
+            <button
+              type="button"
+              class="btn btn--secondary btn--sm"
+              id="show-me"
+              aria-pressed="false"
+            >
+              <svg class="icon" aria-hidden="true"><use href="#i-locate" /></svg>
+              Show my location
+            </button>
+          </div>
           <div class="items-map" id="items-map" hidden></div>
         </div>
       </section>
@@ -409,7 +425,16 @@
                       name="image"
                       accept="image/jpeg,image/png,image/webp"
                       required
-                      aria-describedby="image-hint"
+                      aria-describedby="file-name image-hint"
+                    />
+                    <!-- Opens the camera of a phone. script.js sends the photo of
+                         either field as "image". -->
+                    <input
+                      type="file"
+                      id="phone-camera"
+                      accept="image/*"
+                      capture="environment"
+                      hidden
                     />
                     <svg class="icon" aria-hidden="true">
                       <use href="#i-camera" />
@@ -421,9 +446,17 @@
                       width="200"
                       height="150"
                     />
-                    <span class="file-drop__label" id="file-name"
-                      >Tap to take or choose a photo</span
-                    >
+                    <span class="file-drop__label" id="file-name">Add a photo</span>
+                    <div class="file-drop__actions" id="photo-actions" hidden>
+                      <button type="button" class="btn btn--primary btn--sm" id="take-photo">
+                        <svg class="icon" aria-hidden="true"><use href="#i-camera" /></svg>
+                        Take photo
+                      </button>
+                      <button type="button" class="btn btn--secondary btn--sm" id="browse-photo">
+                        <svg class="icon" aria-hidden="true"><use href="#i-folder" /></svg>
+                        Browse files
+                      </button>
+                    </div>
                     <span class="file-drop__meta" id="image-hint">JPEG, PNG or WebP</span>
                   </div>
                   <span class="error-message"
@@ -452,7 +485,9 @@
                   <input type="hidden" id="latitude" name="latitude" />
                   <input type="hidden" id="longitude" name="longitude" />
                   <div class="map-actions">
-                    <span class="hint">Tap the map to drop a pin.</span>
+                    <span class="hint" id="pin-hint" role="status"
+                      >Tap the map to drop a pin. Only items with a pin show on the map.</span
+                    >
                     <button type="button" class="btn btn--ghost btn--sm" id="use-my-location">
                       <svg class="icon" aria-hidden="true">
                         <use href="#i-locate" />
@@ -690,6 +725,26 @@
       </div>
     </div>
 
+    <!-- The camera of a laptop. A phone opens its own camera app instead. -->
+    <dialog class="camera" id="camera" aria-labelledby="camera-title" tabindex="-1">
+      <h2 id="camera-title">Take a photo</h2>
+      <video class="camera__view" id="camera-view" playsinline muted></video>
+      <p class="camera__status" id="camera-status" role="status"></p>
+      <div class="camera__actions">
+        <button type="button" class="btn btn--primary" id="camera-shoot" disabled>
+          <svg class="icon" aria-hidden="true"><use href="#i-camera" /></svg>
+          Take photo
+        </button>
+        <button type="button" class="btn btn--secondary btn--sm" id="camera-switch" hidden>
+          Other camera
+        </button>
+        <button type="button" class="btn btn--secondary btn--sm" id="camera-browse">
+          Browse files
+        </button>
+        <button type="button" class="btn btn--ghost btn--sm" id="camera-close">Close</button>
+      </div>
+    </dialog>
+
     <!-- Thumb-high shortcuts for phones, where the links in the header are hidden. -->
     <nav class="tabbar" aria-label="Shortcuts">
       <button type="button" data-go="browse">
@@ -712,8 +767,8 @@
          which provider to use and loads only that one - Google Maps, or the
          Leaflet build in public/vendor, which is same-origin and so cannot be
          taken out by a CDN outage. -->
-    <script defer src="map.js?v=eea8a724"></script>
+    <script defer src="map.js?v=663c834c"></script>
     <script defer src="game.js?v=964873b2"></script>
-    <script defer src="script.js?v=822bf892"></script>
+    <script defer src="script.js?v=87f73b9f"></script>
   </body>
 </html>

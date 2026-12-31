@@ -9,7 +9,7 @@
     <meta name="theme-color" content="#141931" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/png" href="favicon.png" />
     <link rel="preload" href="fonts/inocreal-pixel.woff" as="font" type="font/woff" crossorigin />
-    <link rel="stylesheet" href="style.css?v=2807468d" />
+    <link rel="stylesheet" href="style.css?v=c261dfcd" />
     <script>
       (function () {
         try {
@@ -85,9 +85,19 @@
             error details. These are used for debugging and are not linked to your reports.
           </li>
           <li>
-            <strong>Approximate location</strong>, but only if you press "Use my location". We never
+            <strong>Your location</strong>, but only if you press "Use my location" or "Show my
+            location". The first puts a pin on your report, which everyone can see once you post it.
+            The second shows you on the map in your own browser and is never sent to us. We never
             ask for it on page load, and declining costs you nothing — you can place a pin on the
             map by hand instead.
+          </li>
+          <li>
+            <strong>Your region</strong>, to within about 100 km. Our hosting provider works it out
+            from your IP address, so that a map opens on your part of the world. We do not store it.
+          </li>
+          <li>
+            <strong>Map pictures</strong> come from OpenStreetMap, which receives your IP address
+            and which part of the map you look at.
           </li>
         </ul>
 
@@ -148,6 +158,10 @@
             will remove the record and its photo.
           </li>
           <li><strong>Location:</strong> optional, and only ever on an explicit press.</li>
+          <li>
+            <strong>Camera:</strong> optional, and only ever on an explicit press. Only the photo
+            you take is used, and it is not sent before you post the report.
+          </li>
         </ul>
 
         <h2>6. Retention</h2>

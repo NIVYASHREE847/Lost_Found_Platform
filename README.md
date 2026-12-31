@@ -134,6 +134,37 @@ used to load from `unpkg.com`, and whenever that request was slow or blocked the
 page showed an empty bordered box with nothing to say why. A same-origin file
 cannot fail that way.
 
+**First view.** A map opens on the visitor's part of the world. `/api/config`
+returns it as `maps_region`, in whole degrees, from the `x-vercel-ip-latitude` and
+`x-vercel-ip-longitude` headers that Vercel adds. Locally there are none, and the
+map opens on India. The browser asks for the exact location only when a button is
+pressed.
+
+**Live.** While the board is shown as a map, the page loads the newest items again
+every 30 seconds. "Not live" means the last try failed; it keeps trying.
+
+**Weak connections.** A map picture that fails is asked for again until it arrives.
+After three more tries the map says that some are missing. A map script that fails
+can be loaded again without reloading the page.
+
+**Tile address.** Use `https://tile.openstreetmap.org` without a subdomain and send
+a referrer, as the [tile policy](https://operations.osmfoundation.org/policies/tiles/)
+asks. Otherwise the map consists of "Access blocked" pictures.
+
+### Taking a photo
+
+The report form has two buttons. "Browse files" opens the normal file window.
+"Take photo" depends on the browser:
+
+| Browser                                    | What opens                                |
+| ------------------------------------------ | ----------------------------------------- |
+| Knows `capture` on a file field (phones)   | The camera app of the phone               |
+| Does not (laptops)                         | A camera on the page, with `getUserMedia` |
+| Has neither, or the page is not over HTTPS | Nothing: the button is hidden             |
+
+Either way `script.js` scales the photo down and sends it as `image`. It does not
+write it back into the file field, which old iPhones do not allow.
+
 **Getting a browser key.** Google Cloud console → APIs & Services →
 Credentials → Create API key. Then, on the key itself:
 

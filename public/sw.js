@@ -10,7 +10,7 @@
  *   static assets-> stale-while-revalidate (fast, self-healing)
  *   /api/*       -> never cached; a stale lost-and-found feed is worse than none
  */
-const VERSION = '3ca93ae8';
+const VERSION = '62c8fca0';
 const SHELL_CACHE = `inocreal-shell-${VERSION}`;
 const ASSET_CACHE = `inocreal-assets-${VERSION}`;
 
@@ -18,14 +18,14 @@ const ASSET_CACHE = `inocreal-assets-${VERSION}`;
 // address, so a copy stored without its fingerprint would be downloaded on every
 // install and never used. scripts/stamp-assets.js writes these addresses and
 // VERSION; test/assets.test.js fails if that was forgotten.
-const SCRIPT_URLS = ['/map.js?v=eea8a724', '/game.js?v=964873b2', '/script.js?v=822bf892'];
+const SCRIPT_URLS = ['/map.js?v=663c834c', '/game.js?v=964873b2', '/script.js?v=87f73b9f'];
 
 const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/PandP.html',
   '/TandC.html',
-  '/style.css?v=2807468d',
+  '/style.css?v=c261dfcd',
   ...SCRIPT_URLS,
   '/logo.png',
   '/favicon.png',
