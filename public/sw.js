@@ -10,7 +10,7 @@
  *   static assets-> stale-while-revalidate (fast, self-healing)
  *   /api/*       -> never cached; a stale lost-and-found feed is worse than none
  */
-const VERSION = '365e2aa7';
+const VERSION = '3ca93ae8';
 const SHELL_CACHE = `inocreal-shell-${VERSION}`;
 const ASSET_CACHE = `inocreal-assets-${VERSION}`;
 
@@ -18,7 +18,7 @@ const ASSET_CACHE = `inocreal-assets-${VERSION}`;
 // address, so a copy stored without its fingerprint would be downloaded on every
 // install and never used. scripts/stamp-assets.js writes these addresses and
 // VERSION; test/assets.test.js fails if that was forgotten.
-const SCRIPT_URLS = ['/map.js?v=eea8a724', '/game.js?v=964873b2', '/script.js?v=43b5ceb4'];
+const SCRIPT_URLS = ['/map.js?v=eea8a724', '/game.js?v=964873b2', '/script.js?v=822bf892'];
 
 const SHELL_ASSETS = [
   '/',
@@ -80,27 +80,41 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(staleWhileRevalidate(request));
 });
 
+// On a weak connection a request can hang for a minute before it fails. A saved
+// page is shown sooner than that; it still asks for the current items itself.
+const PATIENCE_MS = 5000;
+
 async function networkFirst(request) {
-  try {
-    const response = await fetch(request);
+  // Shared links often carry extra parameters; the page behind them is the same.
+  const saved = () => caches.match(request, { ignoreSearch: true });
+  const network = fetch(request).then((response) => {
     // fetch() resolves for 4xx and 5xx too - only a network failure rejects -
     // so without this check an error page is written over the offline shell
-    // and stays there until VERSION is bumped. staleWhileRevalidate below has
-    // always guarded this; networkFirst did not.
+    // and stays there until VERSION is bumped.
     if (response.ok) {
-      const cache = await caches.open(SHELL_CACHE);
-      cache.put(request, response.clone());
+      const copy = response.clone();
+      caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
     }
     return response;
+  });
+  const patience = new Promise((resolve) => setTimeout(resolve, PATIENCE_MS));
+
+  try {
+    const response = await Promise.race([network, patience]);
+    if (response) return response;
+    return (await saved()) || (await network);
   } catch {
     // Every branch is awaited: returning a promise that resolves to undefined
     // makes respondWith fail with an unexplained network error.
     return (
-      (await caches.match(request)) ||
+      (await saved()) ||
       (await caches.match('/index.html')) ||
       (await caches.match('/offline.html')) ||
       Response.error()
     );
+  } finally {
+    // Nobody may be waiting for it any more.
+    network.catch(() => {});
   }
 }
 

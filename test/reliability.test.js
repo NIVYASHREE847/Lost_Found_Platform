@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const request = require('supertest');
 const { makeApp, PROOF } = require('./helpers');
-const { createDb, DbUnavailableError } = require('../lib/db');
+const mysql = require('mysql2');
+const { createDb, createPool, DbUnavailableError } = require('../lib/db');
 
 const item = {
   type: 'FOUND',
@@ -84,6 +85,75 @@ test('a write conflict repeats the whole transaction', async () => {
   await request(app).post('/api/items').send(item).expect(201);
   assert.equal(state.items.length, 1);
   assert.equal(state.outbox.length, 1);
+});
+
+test('a login the server never answers gives its place in the pool back', async () => {
+  let asleep = true;
+  let logins = 0;
+  const server = mysql.createServer((conn) => {
+    conn.on('error', () => {});
+    conn.on('query', () => conn.writeOk());
+    conn.on('stmt_prepare', () => conn.writeOk()); // how mysql2 announces SET
+    conn.serverHandshake({
+      protocolVersion: 10,
+      serverVersion: '8.0.11',
+      connectionId: 1,
+      statusFlags: 2,
+      characterSet: 33,
+      capabilityFlags: 0xffffff & ~0x800, // no TLS
+      authCallback: (_params, done) => {
+        logins += 1;
+        if (!asleep) done(null);
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const pool = createPool({
+    host: '127.0.0.1',
+    port: server._server.address().port,
+    ssl: undefined,
+    connectionLimit: 1,
+    loginTimeoutMs: 150
+  });
+  try {
+    const db = createDb(pool, { attempts: 2, budgetMs: 1000, baseDelayMs: 1 });
+    await assert.rejects(db.query('SELECT 1'), DbUnavailableError);
+    assert.equal(logins, 2, 'the second attempt was still waiting behind the first');
+
+    asleep = false;
+    await db.query('SELECT 1');
+
+    // The limit ends with the login: a connection in use is left alone.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    await db.query('SELECT 1');
+    assert.equal(logins, 3);
+  } finally {
+    await pool.end();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('a private page opened while the database is down loads again by itself', async () => {
+  const { app } = makeApp({
+    items: [item],
+    faults: [{ match: /./, code: 'ETIMEDOUT', times: Infinity }]
+  });
+  const url = `/api/items/1/resolve?token=${'a'.repeat(64)}`;
+  const page = await request(app).get(url).set('Accept', 'text/html').expect(503);
+  assert.match(page.headers['content-type'], /html/);
+  assert.equal(page.headers.refresh, '8');
+  assert.equal(page.headers['cache-control'], 'no-store');
+
+  const feed = await request(app).get('/api/items').set('Accept', '*/*').expect(503);
+  assert.ok(feed.body.error);
+  assert.equal(feed.headers['retry-after'], '5', 'the page waits only if it sees this');
+});
+
+test('the database is never left idle long enough to be shut down', () => {
+  const { schedules } = require('../vercel.json');
+  assert.equal(schedules.outbox.path, '/api/cron/outbox');
+  assert.equal(schedules.outbox.schedule, '*/15 * * * *');
+  assert.equal(schedules.outbox.requestMethod, 'GET', 'the route answers GET only');
 });
 
 test('waiting for a connection is bounded', async () => {

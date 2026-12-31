@@ -107,7 +107,7 @@ placeholder values.
 | `PUBLIC_BASE_URL`       | prod     | Base URL for private links in email; email is held until it is known                    |
 | `CORS_ORIGIN`           | no       | Lock the browser API to one origin. Unset allows any                                    |
 | `IP_SALT`               | no       | Salts the stored hashes of visitor IPs. Random per instance if unset                    |
-| `CRON_SECRET`           | no       | Restricts the email retry route to Vercel Cron                                          |
+| `CRON_SECRET`           | no       | Restricts the email retry route to Vercel                                               |
 | `PORT`                  | no       | Default `3000`                                                                          |
 
 If `EMAIL_USER`/`EMAIL_PASS` are absent the app still runs. Email stays queued in
@@ -246,10 +246,21 @@ A retried write may already have been applied with only its reply lost, so every
 write must be safe to repeat: inserts carry a unique `request_key`, updates check
 the state they expect.
 
+**A sleeping database.** TiDB Serverless shuts an idle database down. The next
+connection starts it again, which has taken about three minutes. Until then its
+gateway accepts connections but leaves the login unanswered. Three things deal
+with that:
+
+- `schedules` in `vercel.json` calls `/api/cron/outbox` every 15 minutes, the
+  most Vercel's Hobby plan allows, so the database is not idle. Do not make it
+  rarer. `SHOW STATUS LIKE 'Uptime'` tells how long the database has been up.
+- A login that is not answered within nine seconds is closed. The driver's own
+  timeout ends with the greeting, so it would keep its place in the pool for ever.
+- The page waits and tries again by itself, for up to five minutes.
+
 **Email.** A message is queued in the same transaction as the report or claim it
 belongs to, then sent straight away. If that fails, `/api/cron/outbox` tries again,
-up to eight times over at least three days. Vercel's Hobby plan runs cron jobs once a day at most; on a paid
-plan, shorten the schedule in `vercel.json`. Delivery is at least once: if the
+up to eight times over at least three days. Delivery is at least once: if the
 function dies right after the mail server accepts a message, it is sent twice.
 
 **Payload limit.** Vercel caps request bodies at 4.5 MB. Uploads are capped at

@@ -178,6 +178,46 @@
     }
   }
 
+  // The database shuts down when nobody has used it for a while and takes up to
+  // three minutes to start. The server says so with 503 and Retry-After, and the
+  // page waits instead of leaving that to the visitor.
+  const WAKE_LIMIT_MS = 5 * 60000;
+  const isWaking = (response) => response.status === 503 && response.headers.has('Retry-After');
+
+  async function databaseAwake() {
+    const giveUpAt = Date.now() + WAKE_LIMIT_MS;
+    while (Date.now() < giveUpAt) {
+      await wait(4000);
+      try {
+        const response = await fetch('/api/health', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(20000)
+        });
+        if (response.ok) return true;
+      } catch {
+        // No answer at all. Asking again is all there is to do.
+      }
+    }
+    return false;
+  }
+
+  /**
+   * request() for a form. Asks the health route until the database is there and
+   * then sends the form once more, as each copy uses up one of the few the
+   * visitor may send. The request_key keeps the second from being stored twice.
+   */
+  async function send(url, options, say) {
+    const response = await request(url, options);
+    if (!isWaking(response)) return response;
+    say(
+      'Our database is starting up. Keep this page open: we send this for you as soon as it is ready, usually within 3 minutes.',
+      'pending'
+    );
+    if (!(await databaseAwake())) return response;
+    say('Sending…', 'pending');
+    return request(url, options);
+  }
+
   /* --------------------------------------------------------------- 4. feed */
 
   const itemsGrid = $('items-grid');
@@ -523,6 +563,7 @@
   const FEED_PAGE = 200; // rows the server sends at a time, see lib/store.js
   const MAX_ITEMS = 5000;
   let feedRun = 0;
+  let feedFailed = false;
 
   /** Search and shared links look only at what is loaded, so load everything. */
   async function fetchOlderItems(run) {
@@ -538,9 +579,24 @@
 
   async function fetchItems() {
     const run = ++feedRun;
+    feedFailed = false;
     showSkeletons();
     try {
-      const response = await request('/api/items', {}, 20000);
+      const giveUpAt = Date.now() + WAKE_LIMIT_MS;
+      let response = await request('/api/items', {}, 20000);
+      while (isWaking(response) && Date.now() < giveUpAt) {
+        if (run !== feedRun) return;
+        itemsGrid.setAttribute('aria-busy', 'false');
+        itemsGrid.replaceChildren(
+          feedState(
+            'i-clock',
+            'The board is waking up. This can take up to 3 minutes. It appears here by itself.'
+          )
+        );
+        await wait(4000);
+        if (run !== feedRun) return;
+        response = await request('/api/items', {}, 20000);
+      }
       // An error response is an object, not an array. Passing that straight
       // into the renderer used to throw and leave the feed silently blank.
       if (!response.ok) throw new Error('Feed responded ' + response.status);
@@ -563,10 +619,23 @@
       itemsGrid.setAttribute('aria-busy', 'false');
       resultCount.textContent = '';
       itemsGrid.replaceChildren(
-        feedState('i-alert', "We couldn't load recent items.", 'Try again', fetchItems)
+        feedState(
+          'i-alert',
+          err instanceof TypeError || !navigator.onLine
+            ? 'We cannot reach the site. Please check your internet connection.'
+            : "We couldn't load recent items.",
+          'Try again',
+          fetchItems
+        )
       );
+      feedFailed = true;
     }
   }
+
+  // Back online after a failed load: try again without being asked.
+  window.addEventListener('online', () => {
+    if (feedFailed) fetchItems();
+  });
 
   /* ---------------------------------------------------------------- 5. map */
 
@@ -966,12 +1035,18 @@
     reportForm.requestSubmit();
   });
 
+  const sayReport = (text, kind) => setStatus(reportStatus, text, kind);
+
   const postJson = (url, body) =>
-    request(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    });
+    send(
+      url,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      },
+      sayReport
+    );
 
   /** Ask for a code, and show what to do next either way. */
   async function sendCode(address) {
@@ -1117,7 +1192,7 @@
         body.set('email_proof', proof);
         body.delete('without_email');
       }
-      const response = await request('/api/items', { method: 'POST', body });
+      const response = await send('/api/items', { method: 'POST', body }, sayReport);
       const data = await response.json().catch(() => ({}));
 
       // The report is stored, but the reply was cut off and took the private
@@ -1335,41 +1410,55 @@
       return;
     }
 
-    let sent = false;
+    // Sending can take minutes while the database starts. The visitor may have
+    // opened another item by then, which clears claimKey, and that item's form
+    // must not show or do anything on behalf of this one.
+    const key = claimKey || newRequestKey();
+    claimKey = key;
+    const id = $('claim-item-id').value;
+    const say = (text, kind) => {
+      if (claimKey === key) setStatus(claimStatus, text, kind);
+    };
+    const fail = (text) => {
+      say(text, 'error');
+      if (claimKey !== key || !itemModal.classList.contains('is-open')) toast(text, 'error');
+      if (claimKey === key) claimSubmit.disabled = false;
+    };
+
     claimSubmit.disabled = true;
-    setStatus(claimStatus, 'Sending…', 'pending');
+    say('Sending…', 'pending');
 
     try {
-      const id = encodeURIComponent($('claim-item-id').value);
-      claimKey = claimKey || newRequestKey();
-      const response = await request('/api/items/' + id + '/claim', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message, claimant_contact: contact, request_key: claimKey })
-      });
+      const response = await send(
+        '/api/items/' + encodeURIComponent(id) + '/claim',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message, claimant_contact: contact, request_key: key })
+        },
+        say
+      );
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        setStatus(claimStatus, data.error || 'We could not send that. Please try again.', 'error');
+        fail(data.error || 'We could not send that. Please try again.');
         return;
       }
 
-      claimKey = null;
-      sent = true;
-      setStatus(claimStatus, data.message || 'Your message was saved.', 'success');
       toast(data.delivered ? 'Your message was sent.' : 'Your message was saved.', 'success');
+      if (claimKey !== key) return;
+      // The button stays off, as another press would be a second message.
+      say(data.message || 'Your message was saved.', 'success');
+      claimKey = null;
       game?.celebrate(claimSubmit);
-      setTimeout(closeItem, 2200);
+      setTimeout(() => {
+        if ($('claim-item-id').value === id) closeItem();
+      }, 2200);
     } catch (err) {
       console.error('Claim failed:', err);
-      setStatus(
-        claimStatus,
-        'We could not confirm that your message arrived. Send it again: it will not be delivered twice.',
-        'error'
+      fail(
+        'We could not confirm that your message arrived. Send it again: it will not be delivered twice.'
       );
-    } finally {
-      // Stays off once sent, as another press would be a second message.
-      claimSubmit.disabled = sent;
     }
   });
 

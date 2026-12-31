@@ -595,6 +595,10 @@ app.post(
 );
 
 const NOT_FOUND_PAGE = page('Page not found', 'That page does not exist.');
+const DATABASE_WAKING = page(
+  'One moment',
+  'Our database is starting up. This can take a few minutes. Keep this page open: it loads by itself.'
+);
 const INVALID_LINK = page('Invalid link', 'That link is not valid.');
 const NO_SUCH_REPORT = page('Report not found', 'That link does not match any report.');
 const REPORT_CLOSED = page(
@@ -767,7 +771,12 @@ app.use((err, req, res, _next) => {
   });
   if (res.headersSent) return;
   if (err instanceof DbUnavailableError) {
-    return res.status(503).set('Retry-After', '5').json({
+    res.status(503).set({ 'Retry-After': '5', 'Cache-Control': 'no-store' });
+    // Someone opening their private page. It loads again by itself.
+    if (req.method === 'GET' && req.accepts(['json', 'html']) === 'html') {
+      return res.set('Refresh', '8').type('html').send(DATABASE_WAKING);
+    }
+    return res.json({
       error: 'We are having trouble reaching our database. Please try again in a moment.'
     });
   }

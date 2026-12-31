@@ -7,7 +7,13 @@
       "memory": 1024
     }
   },
-  "crons": [{ "path": "/api/cron/outbox", "schedule": "0 4 * * *" }],
+  "schedules": {
+    "outbox": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/cron/outbox",
+      "requestMethod": "GET"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/(.*)",
