@@ -149,7 +149,7 @@ test('a private page opened while the database is down loads again by itself', a
   assert.equal(feed.headers['retry-after'], '5', 'the page waits only if it sees this');
 });
 
-test('the database is never left idle long enough to be shut down', () => {
+test('the database is used every 15 minutes, as it starts slowly after a long idle time', () => {
   const { schedules } = require('../vercel.json');
   assert.equal(schedules.outbox.path, '/api/cron/outbox');
   assert.equal(schedules.outbox.schedule, '*/15 * * * *');

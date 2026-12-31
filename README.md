@@ -246,14 +246,16 @@ A retried write may already have been applied with only its reply lost, so every
 write must be safe to repeat: inserts carry a unique `request_key`, updates check
 the state they expect.
 
-**A sleeping database.** TiDB Serverless shuts an idle database down. The next
-connection starts it again, which has taken about three minutes. Until then its
-gateway accepts connections but leaves the login unanswered. Three things deal
-with that:
+**A sleeping database.** TiDB Serverless shuts a database down after five to
+eight idle minutes, and the next connection starts it again. That was measured to
+take about two seconds, but about three minutes after a night without visitors.
+Until then the gateway accepts connections and leaves the login unanswered. TiDB
+documents neither figure. Three things deal with that:
 
 - `schedules` in `vercel.json` calls `/api/cron/outbox` every 15 minutes, the
-  most Vercel's Hobby plan allows, so the database is not idle. Do not make it
-  rarer. `SHOW STATUS LIKE 'Uptime'` tells how long the database has been up.
+  most Vercel's Hobby plan allows. It does not keep the database running, but no
+  night passes without use. Do not make it rarer. `SHOW STATUS LIKE 'Uptime'`
+  tells how long the database has been up.
 - A login that is not answered within nine seconds is closed. The driver's own
   timeout ends with the greeting, so it would keep its place in the pool for ever.
 - The page waits and tries again by itself, for up to five minutes.
